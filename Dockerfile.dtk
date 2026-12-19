@@ -3,7 +3,7 @@ ARG BASE_IMAGE=quay.io/okd/scos-content@sha256:9e78b79220dcc456cf9ae3b5ba0c88f8e
 FROM ${BASE_IMAGE}
 
 ARG STREAM_MAJOR=10
-ARG VERSION="6.12.0-243.el10"
+ARG VERSION
 
 RUN dnf remove -y kernel-{core,modules,modules-core,modules-extra} kernel-{devel,devel-matched,headers} kernel-rt-{core,modules,modules-core,modules-extra} && \
     dnf install -y \
