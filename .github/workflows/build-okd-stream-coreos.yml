@@ -252,11 +252,10 @@ jobs:
       OS_MAJOR: ${{ inputs.os_major }}
       REPO_VERSION: ${{ inputs.repo_version }}
     steps:
-      - name: Checkout matching openshift/os source
+      - name: Checkout matching maintained openshift/os branch
         uses: actions/checkout@v4
         with:
-          repository: openshift/os
-          ref: release-${{ inputs.version }}
+          ref: okd/os-${{ inputs.version }}
           path: openshift-os
           persist-credentials: false
 
