@@ -8,7 +8,9 @@ ARG REPLACE_KERNEL=true
 
 RUN set -eux; \
     if [ "$REPLACE_KERNEL" = true ]; then \
-        baseos="https://mirror.stream.centos.org/${STREAM_MAJOR}-stream/BaseOS/x86_64/os/Packages"; \
+        kernel_version="${VERSION%%-*}"; \
+        kernel_release="${VERSION#*-}"; \
+        baseos="https://kojihub.stream.centos.org/kojifiles/packages/kernel/${kernel_version}/${kernel_release}/x86_64"; \
         curl -fsSLo /tmp/kernel-$VERSION.x86_64.rpm "$baseos/kernel-$VERSION.x86_64.rpm"; \
         curl -fsSLo /tmp/kernel-core-$VERSION.x86_64.rpm "$baseos/kernel-core-$VERSION.x86_64.rpm"; \
         curl -fsSLo /tmp/kernel-modules-$VERSION.x86_64.rpm "$baseos/kernel-modules-$VERSION.x86_64.rpm"; \
