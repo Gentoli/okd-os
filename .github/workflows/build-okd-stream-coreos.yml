@@ -252,11 +252,10 @@ jobs:
       OS_MAJOR: ${{ inputs.os_major }}
       REPO_VERSION: ${{ inputs.repo_version }}
     steps:
-      - name: Checkout matching openshift/os source
+      - name: Checkout matching maintained openshift/os branch
         uses: actions/checkout@v4
         with:
-          repository: openshift/os
-          ref: release-${{ inputs.version }}
+          ref: okd/os-${{ inputs.version }}
           path: openshift-os
           persist-credentials: false
 
@@ -451,43 +450,22 @@ jobs:
         id: kernel
         run: |
           set -euo pipefail
-          use_composed_kernel=false
-          replace_stream_kernel=true
-          if [[ -n "$COMPOSED_IMAGE" ]]; then
-            if [[ "$OKD_VERSION" == "4.22" && "$OS_MAJOR" == "9" ]]; then
-              echo "Preserving the existing 4.22/EL9 kernel overlay behavior."
-            else
-              use_composed_kernel=true
-              replace_stream_kernel=false
-            fi
-          fi
-
-          if [[ "$use_composed_kernel" == true ]]; then
-            kernel_version=$(
-              podman run --rm \
-                --entrypoint /usr/bin/rpm \
-                "$COMPOSED_IMAGE" \
-                -q --qf '%{VERSION}-%{RELEASE}\n' kernel-core
-            )
-          else
-            kernel_version=$(
-              podman run --rm --pull=always \
-                "quay.io/centos/centos:stream${OS_MAJOR}" \
-                bash -ec '
-                  dnf install -y dnf-plugins-core >/dev/null 2>&1
-                  dnf repoquery --latest-limit=1 \
-                    --qf "%{VERSION}-%{RELEASE}" kernel-core
-                '
-            )
-          fi
+          kernel_version=$(
+            podman run --rm --pull=always \
+              "quay.io/centos/centos:stream${OS_MAJOR}" \
+              bash -ec '
+                dnf install -y dnf-plugins-core >/dev/null 2>&1
+                dnf repoquery --latest-limit=1 \
+                  --qf "%{VERSION}-%{RELEASE}" kernel-core
+              '
+          )
           kernel_pattern="^[0-9][A-Za-z0-9._+-]*\\.el${OS_MAJOR}$"
           if [[ ! "$kernel_version" =~ $kernel_pattern ]]; then
             echo "Could not resolve one valid EL${OS_MAJOR} kernel version." >&2
             exit 1
           fi
           echo "version=$kernel_version" >> "$GITHUB_OUTPUT"
-          printf 'replace_stream_kernel=%s\n' "$replace_stream_kernel" \
-            >> "$GITHUB_OUTPUT"
+          echo "replace_stream_kernel=true" >> "$GITHUB_OUTPUT"
 
       - name: Resolve image provenance
         id: provenance
