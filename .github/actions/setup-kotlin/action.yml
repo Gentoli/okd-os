@@ -1,0 +1,16 @@
+name: Install kotlinr
+description: Use a fixed Kotlin scripting runtime
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - shell: bash
+      run: |
+        version=2.5.0
+        curl -fsSL --retry 3 "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-compiler-$version.zip" -o "$RUNNER_TEMP/compiler.zip"
+        unzip -q "$RUNNER_TEMP/compiler.zip" -d "$RUNNER_TEMP"
+        test -x "$RUNNER_TEMP/kotlinc/bin/kotlinr"
+        echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"

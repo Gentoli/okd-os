@@ -1,0 +1,116 @@
+name: Hydrate OKD targets
+on:
+  push:
+    branches-ignore: ['rendered/**', 'rpms/**', 'okd/**', 'coreos/**', 'staging/**']
+    paths:
+      - pipeline/**
+      - scripts/**
+      - .github/actions/**
+      - .github/workflows/**
+      - Dockerfile*
+  schedule:
+    - cron: "17 6 1,15 * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target
+        type: choice
+        options: [all, 4.20-c9s, 4.22-c9s, 4.22-c10s]
+        default: all
+      mode:
+        description: Render a release or run a standalone RPM or Kola test
+        type: choice
+        options: [release, rpms, kola]
+        default: release
+      node:
+        description: For kola mode, a digest-pinned GHCR node image for one target
+        type: string
+      rebuild_base:
+        type: boolean
+        default: false
+      force:
+        description: Rerun even if the same plan was promoted
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    outputs:
+      request: ${{ steps.source.outputs.request }}
+      cosa: ${{ steps.source.outputs.cosa }}
+      key: ${{ steps.source.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: inputs.mode == 'kola'
+        env:
+          NODE: ${{ inputs.node }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          [[ $TARGET != all && $NODE =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] ||
+              { echo 'Choose a single target and a pinned GHCR node image' >&2; exit 1; }
+      - id: source
+        if: inputs.mode != 'rpms'
+        run: |
+          sudo apt-get update && sudo apt-get install -y skopeo
+          url=https://github.com/coreos/rhel-coreos-config.git
+          rev=$(git ls-remote --exit-code "$url" refs/heads/main | cut -f1)
+          cosa=quay.io/coreos-assembler/coreos-assembler
+          digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$cosa:latest")
+          # shellcheck disable=SC2129
+          echo "request=$url main $rev coreos/c9s" >> "$GITHUB_OUTPUT"
+          echo "cosa=$cosa@$digest" >> "$GITHUB_OUTPUT"
+          echo "key=$(git hash-object .github/workflows/build-scos-base.yml)" >> "$GITHUB_OUTPUT"
+
+  sync-coreos:
+    if: inputs.mode != 'rpms'
+    needs: select
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sync-fork.yml
+    with:
+      lock: coreos-c9s
+      request: ${{ needs.select.outputs.request }}
+
+  base:
+    needs: [select, sync-coreos]
+    uses: ./.github/workflows/build-scos-base.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      revision: ${{ needs.sync-coreos.outputs.sha }}
+      cosa: ${{ needs.select.outputs.cosa }}
+      recipe: ${{ needs.select.outputs.key }}
+      rebuild: ${{ inputs.rebuild_base || false }}
+
+  hydrate:
+    needs: [select, base]
+    if: >-
+      !cancelled() && needs.select.result == 'success' &&
+      (inputs.mode == 'rpms' || needs.base.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [4.20-c9s, 4.22-c9s, 4.22-c10s]
+    uses: ./.github/workflows/target.yml
+    permissions:
+      contents: write
+      packages: read
+    with:
+      target: ${{ matrix.target }}
+      selected: ${{ inputs.target || 'all' }}
+      node: ${{ inputs.node }}
+      mode: ${{ inputs.mode || 'release' }}
+      force: ${{ inputs.force || false }}
+      base: ${{ needs.base.outputs.base }}
+      vm: ${{ needs.base.outputs.vm }}
+      cosa: ${{ needs.select.outputs.cosa }}
+    secrets:
+      app-key: ${{ secrets.HYDRATION_APP_PRIVATE_KEY }}

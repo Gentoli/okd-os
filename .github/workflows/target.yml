@@ -1,0 +1,153 @@
+name: Hydrate one target
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      selected:
+        type: string
+        required: true
+      node:
+        type: string
+      mode:
+        type: string
+        required: true
+      force:
+        type: boolean
+        default: false
+      base:
+        type: string
+      vm:
+        type: string
+      cosa:
+        type: string
+    secrets:
+      app-key:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: inputs.selected == 'all' || inputs.target == inputs.selected
+    runs-on: ubuntu-latest
+    outputs:
+      strategy: ${{ steps.plan.outputs.strategy }}
+      pins: ${{ steps.plan.outputs.pins }}
+      os: ${{ steps.plan.outputs.os }}
+      crio: ${{ steps.plan.outputs.cri-o }}
+      tools: ${{ steps.plan.outputs.cri-tools }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-kotlin
+      - uses: redhat-actions/openshift-tools-installer@v1
+        if: inputs.mode != 'rpms'
+        with:
+          oc: "4"
+      - run: sudo apt-get update && sudo apt-get install -y skopeo podman
+      - id: plan
+        env:
+          BUILD_MODE: ${{ inputs.mode }}
+          TEST_NODE: ${{ inputs.node }}
+          TARGET: ${{ inputs.target }}
+          GH_TOKEN: ${{ github.token }}
+        run: kotlinr pipeline/resolve.main.kts "$TARGET"
+      - if: steps.plan.outputs.strategy == 'skip'
+        run: echo "No matching c10s node and no c10s compose base" >> "$GITHUB_STEP_SUMMARY"
+
+  sync-os:
+    needs: resolve
+    if: needs.resolve.outputs.os != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sync-fork.yml
+    with:
+      lock: os-${{ inputs.target }}
+      request: ${{ needs.resolve.outputs.os }}
+  sync-crio:
+    needs: resolve
+    if: needs.resolve.outputs.crio != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sync-fork.yml
+    with:
+      lock: crio-${{ inputs.target }}
+      request: ${{ needs.resolve.outputs.crio }}
+  sync-tools:
+    needs: resolve
+    if: needs.resolve.outputs.tools != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sync-fork.yml
+    with:
+      lock: tools-${{ inputs.target }}
+      request: ${{ needs.resolve.outputs.tools }}
+
+  render:
+    needs: [resolve, sync-os, sync-crio, sync-tools]
+    if: >-
+      !cancelled() && needs.resolve.result == 'success' &&
+      needs.resolve.outputs.strategy != 'skip' && !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-kotlin
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - env:
+          TARGET: ${{ inputs.target }}
+          PINS: ${{ needs.resolve.outputs.pins }}
+          OS_SHA: ${{ needs.sync-os.outputs.sha }}
+          CRI_O_SHA: ${{ needs.sync-crio.outputs.sha }}
+          CRI_TOOLS_SHA: ${{ needs.sync-tools.outputs.sha }}
+          BASE: ${{ inputs.base }}
+          VM: ${{ inputs.vm }}
+          COSA: ${{ inputs.cosa }}
+        run: bash scripts/render.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workflow-${{ inputs.target }}
+          path: out/.github/workflows/build.yml
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+
+  dispatch:
+    needs: render
+    if: "!cancelled() && needs.render.result == 'success'"
+    runs-on: ubuntu-latest
+    concurrency:
+      group: render-${{ inputs.mode }}-${{ inputs.target }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: workflow-${{ inputs.target }}
+          path: out
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.HYDRATION_APP_ID }}
+          private-key: ${{ secrets.app-key }}
+      - env:
+          TARGET: ${{ inputs.target }}
+          BUILD_MODE: ${{ inputs.mode }}
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: bash scripts/dispatch.sh

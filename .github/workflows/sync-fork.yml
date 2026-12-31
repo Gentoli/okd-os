@@ -1,0 +1,80 @@
+name: Maintain one fork
+on:
+  workflow_call:
+    inputs:
+      lock:
+        type: string
+        required: true
+      request:
+        type: string
+        required: true
+    outputs:
+      sha:
+        value: ${{ jobs.sync.outputs.sha }}
+
+permissions:
+  contents: write
+concurrency:
+  group: fork-${{ inputs.lock }}
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.publish.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: replay
+        env:
+          REQUEST: ${{ inputs.request }}
+          FORK_URL: https://github.com/${{ github.repository }}.git
+        run: bash scripts/sync.sh
+      - name: Stage the upstream parent
+        if: steps.replay.outputs.head != steps.replay.outputs.old
+        working-directory: ${{ steps.replay.outputs.work }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.replay.outputs.base }}
+          STAGE: ${{ steps.replay.outputs.stage }}
+        run: |
+          gh auth setup-git
+          git push origin "$BASE:refs/heads/$STAGE"
+      - id: sign
+        if: steps.replay.outputs.head != steps.replay.outputs.old
+        uses: pgaskin/push-signed-commits@v1.2.1
+        with:
+          path: ${{ steps.replay.outputs.work }}
+          repository: ${{ github.repository }}
+          branch: ${{ steps.replay.outputs.stage }}
+          revision: ${{ steps.replay.outputs.base }}..${{ steps.replay.outputs.head }}
+          github-token: ${{ github.token }}
+      - id: publish
+        working-directory: ${{ steps.replay.outputs.work }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.replay.outputs.old }}
+          HEAD_SHA: ${{ steps.replay.outputs.head }}
+          TARGET: ${{ steps.replay.outputs.target }}
+          STAGE: ${{ steps.replay.outputs.stage }}
+          SIGNED: ${{ steps.sign.outputs.pushed-oid }}
+        run: |
+          gh auth setup-git
+          ref="refs/heads/$TARGET"
+          if [[ $HEAD_SHA == "$OLD" ]]; then
+            SIGNED=$OLD
+          else
+            git fetch --no-tags origin "refs/heads/$STAGE"
+            test "$(git rev-parse FETCH_HEAD)" = "$SIGNED"
+            git diff --exit-code "$HEAD_SHA" "$SIGNED"
+          fi
+          git push --atomic --force-with-lease="$ref:$OLD" origin \
+            "$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED"
+          echo "sha=$SIGNED" >> "$GITHUB_OUTPUT"
+      - name: Remove staging ref
+        if: always() && steps.replay.outcome == 'success' && steps.replay.outputs.head != steps.replay.outputs.old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ steps.replay.outputs.stage }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$STAGE"

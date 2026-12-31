@@ -1,0 +1,249 @@
+"""Offline integration checks. Git, Kotlin, workflow-kt, jq and actionlint are real."""
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+REV = "a" * 40
+FORK = "b" * 40
+DIGEST = "quay.io/okd/scos-content@sha256:" + "c" * 64
+spec = importlib.util.spec_from_file_location("repository", ROOT / "scripts/repository.py")
+repository = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repository)
+
+
+def run(*args, cwd=ROOT, env=None, fail=False):
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
+                            env={**os.environ, **(env or {})})
+    if bool(result.returncode) != fail:
+        raise AssertionError(f"{args} returned {result.returncode}\n{result.stdout}\n{result.stderr}")
+    return result.stdout.strip()
+
+
+def assignments(text):
+    return dict(line.split("=", 1) for line in text.splitlines())
+
+
+class Pipeline(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.env = dict(GITHUB_REPOSITORY="Gentoli/okd-os", GITHUB_SHA=REV,
+                        RENDER_DIR=str(self.root), VM=DIGEST, BASE=DIGEST, COSA=DIGEST,
+                        OS_SHA=FORK, CRI_O_SHA=FORK, CRI_TOOLS_SHA=FORK)
+        self.workflow = self.root / ".github/workflows/build.yml"
+        self.workflow.parent.mkdir(parents=True)
+
+    def fixture(self, name, script):
+        file = self.root / name
+        file.write_text("#!/usr/bin/env bash\nset -eu\n" + script)
+        file.chmod(0o755)
+
+    def resolve(self, target, mode="release", stream="c10s", fail=False):
+        version = target.split("-")[0]
+        (self.root / "outputs").write_text("")
+        self.fixture("gh", """if [[ $2 == */commits/* ]]; then echo "$GITHUB_SHA"; else
+echo '[{"draft":false,"prerelease":false,"tag_name":"%s.0-okd-scos.10","body":"Pull From: %s"}]'
+fi""" % (version, DIGEST.replace("scos-content", "scos-release")))
+        self.fixture("oc", """echo '{"references":{"spec":{"tags":[{"name":"stream-coreos","from":{"name":"%s"}}]}}}'""" % DIGEST)
+        self.fixture("skopeo", """[[ $STREAM_FIXTURE != error ]] || exit 1
+if [[ $* == *centos/centos* ]]; then printf 'sha256:%064d\\n' 1; exit 0; fi
+echo "{\\"Labels\\":{\\"com.coreos.stream\\":\\"$STREAM_FIXTURE\\"}}" """)
+        self.fixture("podman", 'echo "6.12.0-295.el$TEST_EL"')
+        self.fixture("git", """[[ $1 == ls-remote ]]
+if [[ $* == *c9s-sig-cloud-okd-4.22 ]]; then exit 2; fi
+echo "$GITHUB_SHA" """)
+        env = dict(self.env, PATH=f"{self.root}:{os.environ['PATH']}", BUILD_MODE=mode,
+                   GITHUB_OUTPUT=str(self.root / "outputs"), TEST_EL=target.split("-c")[1][:-1],
+                   STREAM_FIXTURE=stream)
+        run("kotlinr", "pipeline/resolve.main.kts", target, env=env, fail=fail)
+        if not fail:
+            outputs = assignments((self.root / "outputs").read_text())
+            self.env["PINS"] = outputs["pins"]
+            return outputs
+
+    def render(self, target):
+        run("kotlinr", "pipeline/build.main.kts", target, env=self.env)
+        run("actionlint", self.workflow)
+        return yaml.safe_load(self.workflow.read_text())["jobs"]
+
+    def test_target_graphs(self):
+        for target, count in [("4.22-c9s", 9), ("4.20-c9s", 8), ("4.22-c10s", 0)]:
+            with self.subTest(target=target):
+                outputs = self.resolve(target)
+                jobs = self.render(target)
+                rpm = {job for job in jobs if job.startswith("rpm-")}
+                self.assertEqual(len(rpm), count)
+                self.assertEqual(set(jobs["promote"]["needs"]), {"node", "toolkit", "kola", "match"})
+                self.assertEqual(jobs["kola"]["needs"], ["node"])
+                if count:
+                    self.assertIn("os", outputs)
+                    self.assertEqual(set(jobs["repository"]["needs"]), rpm)
+                    self.assertEqual(jobs["install"]["needs"], ["repository"])
+                    self.assertEqual(jobs["compose"]["needs"], ["install"])
+                    for job in ("node", "toolkit"):
+                        self.assertEqual(jobs[job]["needs"], ["compose"])
+                    if count == 9:
+                        self.assertIn("cri-o", outputs)
+                        self.assertEqual(jobs["rpm-cri-o"]["env"]["SOURCE_SHA"], FORK)
+                        self.assertEqual(jobs["rpm-conmon-rs"]["env"]["SOURCE_SHA"], REV)
+                        first = self.workflow.read_bytes()
+                        self.render(target)
+                        self.assertEqual(first, self.workflow.read_bytes())
+                        run("kotlinr", "pipeline/build.main.kts", target, env=dict(self.env, OS_SHA=""), fail=True)
+                else:
+                    self.assertNotIn("os", outputs)
+                    self.assertNotIn("cri-o", outputs)
+                    self.assertNotIn("compose", jobs)
+                    self.assertNotIn("repository", jobs)
+
+    def test_skip_and_lookup_failure(self):
+        self.assertEqual(self.resolve("4.22-c10s", stream="c9s")["strategy"], "skip")
+        self.resolve("4.22-c9s", stream="error", fail=True)
+
+    def test_manual_kola(self):
+        self.env["TEST_NODE"] = "ghcr.io/gentoli/stream-coreos@sha256:" + "e" * 64
+        outputs = self.resolve("4.22-c9s", mode="kola")
+        self.assertNotIn("os", outputs)
+        jobs = self.render("4.22-c9s")
+        self.assertEqual(list(jobs), ["kola"])
+        self.assertEqual(jobs["kola"]["env"]["NODE"], self.env["TEST_NODE"])
+
+    def test_manual_rpm(self):
+        self.resolve("4.22-c10s", mode="rpms")
+        jobs = self.render("4.22-c10s")
+        self.assertIn("install", jobs)
+        self.assertNotIn("promote", jobs)
+
+    def test_os_and_repository_policy(self):
+        for version in ("4.20", "4.22"):
+            ref = f"origin/okd/os-{version}"
+            for name in ("packages-openshift.yaml", "c9s.repo", "build-node-image.sh"):
+                data = run("git", "show", f"{ref}:{name}")
+                (self.root / name).write_text(data + "\n")
+            script = self.root / "build-node-image.sh"
+            run("python3", "scripts/os-policy.py", script)
+            first = script.read_text()
+            self.assertNotIn("includepkgs", first)
+            run("python3", "scripts/os-policy.py", script)
+            self.assertEqual(script.read_text(), first)
+            run("bash", "-n", script)
+            cfg = repository.policy(repository.SIG, self.root)
+            local = "okd-rpm-build"
+            self.assertNotIn("c9s-sig-cloud-okd", cfg)
+            self.assertEqual((self.root / "packages-openshift.yaml").read_text().count("test -s /var/lib/dnf/history.sqlite"), 1)
+            for section in cfg.sections():
+                field = "includepkgs" if section == local else "excludepkgs"
+                self.assertEqual(set(cfg[section][field].split(",")), repository.SIG)
+
+    def test_fork_rebase(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return run("git", *args, cwd=repo)
+
+        def commit(name, file):
+            (repo / file).write_text(name)
+            git("add", file)
+            git("commit", "-qm", name)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.org")
+        commit("upstream", "input")
+        git("switch", "-c", "coreos/c9s")
+        commit("PATCH/main", "marker")
+        old = commit("local adjustment", "local")
+        git("switch", "main")
+        new = commit("upstream change", "input")
+        url = "https://github.com/coreos/rhel-coreos-config.git"
+        env = dict(self.env, REQUEST=f"{url} main {new} coreos/c9s", FORK_URL=str(repo),
+                   RUNNER_TEMP=str(self.root), GITHUB_WORKSPACE=str(ROOT), GITHUB_RUN_ID="1",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(self.root / "outputs"),
+                   GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{repo}.insteadOf",
+                   GIT_CONFIG_VALUE_0=url, GIT_ALLOW_PROTOCOL="file")
+        run("bash", "scripts/sync.sh", env=env)
+        fork = self.root / "fork"
+        self.assertEqual(run("git", "rev-parse", "HEAD~2", cwd=fork), new)
+        self.assertEqual((fork / "local").read_text(), "local adjustment")
+        self.assertEqual(git("rev-parse", "coreos/c9s"), old)
+        conflict = commit("upstream also touched this", "local")
+        env["REQUEST"] = f"{url} main {conflict} coreos/c9s"
+        env["RUNNER_TEMP"] = str(self.root / "other")
+        run("bash", "scripts/sync.sh", env=env, fail=True)
+        self.assertEqual(git("rev-parse", "coreos/c9s"), old)
+
+    def test_transaction_origin(self):
+        (self.root / "expected").write_text("cri-o 0 1 1.el9 x86_64 header payload\n")
+        db = sqlite3.connect(self.root / "history.sqlite")
+        db.executescript("""
+            CREATE TABLE trans(id, state);
+            CREATE TABLE trans_item(id, trans_id, item_id, repo_id, action);
+            CREATE TABLE repo(id, repoid);
+            CREATE TABLE rpm(item_id, name, epoch, version, release, arch);
+            INSERT INTO trans VALUES(1, 1), (2, 1);
+            INSERT INTO repo VALUES(1, 'okd-rpm-build'), (2, 'c9s-sig-cloud-okd');
+            INSERT INTO rpm VALUES(1, 'cri-o', 0, '1', '1.el9', 'x86_64');
+            INSERT INTO trans_item VALUES(1, 1, 1, 1, 1);
+        """)
+        run("python3", "scripts/provenance.py", self.root)
+        db.execute("INSERT INTO trans_item VALUES(2, 2, 1, 2, 9)")
+        db.commit()
+        db.close()
+        run("python3", "scripts/provenance.py", self.root, fail=True)
+
+    def test_rendered_history(self):
+        # Use a throwaway Git directory to exercise orphan and fast-forward publication.
+        run("git", "init", "-q", cwd=self.root)
+        for path in ["scripts", ".github/actions"]:
+            shutil.copytree(ROOT / path, self.root / path, ignore=shutil.ignore_patterns("__pycache__"))
+        for path in ["Dockerfile", "Dockerfile.dtk"]:
+            shutil.copyfile(ROOT / path, self.root / path)
+        (self.root / "out").mkdir()
+        workflow = self.root / "out/build.yml"
+        env = dict(self.env, TARGET="4.22-c9s")
+        workflow.write_text("one")
+        first = run("bash", "scripts/stage.sh", cwd=self.root, env=env)
+        self.assertEqual(first, run("bash", "scripts/stage.sh", first, cwd=self.root, env=env))
+        workflow.write_text("two")
+        second = run("bash", "scripts/stage.sh", first, cwd=self.root, env=env)
+        self.assertEqual(run("git", "rev-parse", f"{second}^", cwd=self.root), first)
+        self.assertEqual(run("git", "show", f"{second}:.github/workflows/build.yml", cwd=self.root), "two")
+
+        # Exercise the complete publish path against a local bare remote. Only
+        # the GitHub API and the final workflow-dispatch request are simulated.
+        self.fixture("gh", """case "$1" in
+    auth) exit 0 ;;
+    api) echo "$GITHUB_SHA" ;;
+    workflow) echo "$*" >> dispatches ;;
+    *) exit 1 ;;
+esac""")
+        env.update(PATH=f"{self.root}:{os.environ['PATH']}", GIT_ALLOW_PROTOCOL="file",
+                   BUILD_MODE="release", FORCE="true", RUNNER_TEMP=str(self.root),
+                   GITHUB_SERVER_URL="https://github.com", GITHUB_REF_NAME="main",
+                   GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+        run("git", "init", "--bare", "-q", "remote", cwd=self.root)
+        run("git", "remote", "add", "origin", str(self.root / "remote"), cwd=self.root)
+        for content in ("first", "second", "second"):
+            workflow.write_text(content)
+            run("bash", "scripts/dispatch.sh", cwd=self.root, env=env)
+        remote = self.root / "remote"
+        tip = run("git", "rev-parse", "refs/heads/rendered/4.22-c9s", cwd=remote)
+        self.assertEqual(run("git", "rev-list", "--count", tip, cwd=remote), "2")
+        self.assertEqual(run("git", "rev-parse", f"refs/tags/build/4.22-c9s/{tip}", cwd=remote), tip)
+        self.assertEqual((self.root / "dispatches").read_text().splitlines()[-1],
+                         f"workflow run build.yml --ref build/4.22-c9s/{tip}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

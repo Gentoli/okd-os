@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $GITHUB_REF == "refs/tags/build/$TARGET/"* ]]
+latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/rendered/$TARGET" --jq '.object.sha')
+[[ $latest == "$GITHUB_SHA" ]] || { echo 'Superseded plan' >&2; exit 1; }
+printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+for image in "$NODE" "$DTK"; do
+    [[ $image == "$REGISTRY/"*@sha256:* ]]
+    skopeo copy --preserve-digests "docker://$image" "docker://${image%@*}:$TARGET"
+    echo "$image" >> "$GITHUB_STEP_SUMMARY"
+done

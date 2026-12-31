@@ -1,0 +1,8 @@
+name: Rendered OKD build
+on: workflow_dispatch
+permissions: {}
+jobs:
+  help:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Run Hydrate OKD targets on the default branch. Build jobs live on immutable build tags.'

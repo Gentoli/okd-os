@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Create a sibling commit with no checkout or mutation of the caller's index.
+set -euo pipefail
+parent=${1:-}
+sandbox=$(mktemp -d)
+export GIT_INDEX_FILE="$sandbox/index"
+git read-tree --empty
+git add -f -- Dockerfile Dockerfile.dtk scripts .github/actions/build-upstream-rpm
+oid=$(git hash-object -w out/build.yml)
+git update-index --add --cacheinfo "100644,$oid,.github/workflows/build.yml"
+tree=$(git write-tree)
+parents=()
+if [[ -n $parent ]]; then
+    if [[ $(git rev-parse "$parent^{tree}") == "$tree" ]]; then
+        echo "$parent"
+        exit 0
+    fi
+    parents=(-p "$parent")
+fi
+git -c user.name='OKD pipeline' -c user.email='okd-os@users.noreply.github.com' \
+    commit-tree "$tree" "${parents[@]}" -m "Hydrate $TARGET from $GITHUB_SHA"
