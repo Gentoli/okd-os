@@ -36,11 +36,11 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       syncs: ${{ steps.plan.outputs.syncs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-kotlin
-      - uses: redhat-actions/openshift-tools-installer@v1
+      - uses: redhat-actions/openshift-tools-installer@v3
         if: inputs.mode != 'rpms'
         with:
           oc: "4"
@@ -82,16 +82,16 @@ jobs:
       needs.resolve.outputs.strategy != 'skip' && !contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-kotlin
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.resolve.outputs.syncs != '{"include":[]}'
         with:
           pattern: sync-result-${{ inputs.target }}-*
@@ -116,7 +116,7 @@ jobs:
           VM: ${{ inputs.vm }}
           COSA: ${{ inputs.cosa }}
         run: bash scripts/render.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: workflow-${{ inputs.target }}
           path: out/.github/workflows/build.yaml
@@ -135,15 +135,15 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: workflow-${{ inputs.target }}
           path: out
       - id: app
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.MAINTENANCE_APP_ID }}
           private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}

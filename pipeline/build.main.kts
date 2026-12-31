@@ -64,10 +64,10 @@ fun centos() = Container(plan.getValue("CENTOS"))
 val read = mapOf(Permission.Contents to Mode.Read, Permission.Packages to Mode.Read)
 val publish = read + (Permission.Packages to Mode.Write)
 val login = mapOf("GH_TOKEN" to "\${{ github.token }}")
-val checkout = CustomAction("actions", "checkout", "v4", inputs = mapOf("persist-credentials" to "false"))
-fun download(name: String) = CustomAction("actions", "download-artifact", "v4",
+val checkout = CustomAction("actions", "checkout", "v7", inputs = mapOf("persist-credentials" to "false"))
+fun download(name: String) = CustomAction("actions", "download-artifact", "v8",
     inputs = mapOf("name" to name, "path" to name))
-fun upload(name: String, path: String) = CustomAction("actions", "upload-artifact", "v4",
+fun upload(name: String, path: String) = CustomAction("actions", "upload-artifact", "v7",
     inputs = mapOf("name" to name, "path" to path, "if-no-files-found" to "error", "overwrite" to "true"))
 class Candidate : JobOutputs() {
     var image by output()
@@ -97,7 +97,7 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
         if (builder == Builder.SIG) {
             run(command = "bash scripts/sig.sh")
         } else {
-            uses(action = CustomAction("actions", "checkout", "v4", inputs = mapOf(
+            uses(action = CustomAction("actions", "checkout", "v7", inputs = mapOf(
                 "repository" to (if (maintained) owner else MIRROR_REPO.lowercase()), "ref" to revision,
                 "path" to "source", "persist-credentials" to "false")))
             run(command = "git config --global --add safe.directory \"\$GITHUB_WORKSPACE/source\"")
@@ -127,9 +127,9 @@ fun WorkflowBuilder.repository(): Job<*> {
     val rpms = (target.components + target.sig).map { packageJob(it) }
     val assemble = job(id = "repository", runsOn = ubuntu, needs = rpms) {
         uses(action = checkout)
-        if (route == "compose") uses(action = CustomAction("actions", "checkout", "v4",
+        if (route == "compose") uses(action = CustomAction("actions", "checkout", "v7",
             inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
-        uses(action = CustomAction("actions", "download-artifact", "v4",
+        uses(action = CustomAction("actions", "download-artifact", "v8",
             inputs = mapOf("pattern" to "rpm-*", "path" to "packages")))
         run(command = "sudo apt-get update && sudo apt-get install -y rpm createrepo-c")
         run(command = "python3 scripts/repository.py", env = mapOf("PROVIDERS" to target.providers.joinToString(" ")))
@@ -149,7 +149,7 @@ fun WorkflowBuilder.candidate(id: String, deps: List<Job<*>>, inputs: Map<String
         uses(action = checkout)
         if (id == "compose") {
             uses(action = download("repo"))
-            uses(action = CustomAction("actions", "checkout", "v4",
+            uses(action = CustomAction("actions", "checkout", "v7",
                 inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
         }
         run(id = "push", command = "bash scripts/image.sh $id", env = login)
@@ -172,7 +172,7 @@ fun WorkflowBuilder.kola(nodeRef: String, deps: List<Job<*>>) =
             volumes = listOf(VolumeMapping("/var/tmp", "/var/tmp")))) {
         uses(action = checkout)
         val osRepo = repoSlug(forkRules.getValue(osFork(target.version)).url)
-        uses(action = CustomAction("actions", "checkout", "v4", inputs = mapOf(
+        uses(action = CustomAction("actions", "checkout", "v7", inputs = mapOf(
             "repository" to osRepo, "ref" to plan.getValue("KOLA_SHA"), "path" to "openshift-os",
             "persist-credentials" to "false")))
         run(command = "bash scripts/kola.sh", env = login)
