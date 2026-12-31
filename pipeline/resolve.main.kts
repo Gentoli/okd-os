@@ -116,7 +116,7 @@ fun resolve() {
         resolveSources()
         return
     }
-    val facts = command("bash", "scripts/discover.sh", target.version)!!.lines()
+    val facts = command("python3", "scripts/discover.py", target.version)!!.lines()
         .associate { it.substringBefore('=') to it.substringAfter('=') }
     val route = if (mode == "kola") "kola" else strategy(target, facts.getValue("NODE_STREAM"))
     pins["STRATEGY"] = route

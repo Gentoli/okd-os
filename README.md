@@ -177,15 +177,15 @@ commit. A new hydration resolves upstream again.
    fork refs, staging branches and source tags. Enable [Copilot CLI in Actions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions)
    and access to the configured model, `gpt-6-luna`. Only the maintenance
    runner invokes Copilot. No model credentials are needed for local tests.
-2. Install a GitHub App with Contents, Workflows and Actions write access to
-   this repository and `Gentoli/okd-os-mirrors` (with Actions disabled on the
-   mirror repository). Configure the repository variable `MAINTENANCE_APP_ID`
-   and the secret `MAINTENANCE_APP_PRIVATE_KEY`. The app token updates mirror
-   refs, publishes fork and rendered refs, and dispatches tags. The read-only
-   workflow token is passed to Copilot CLI as `COPILOT_GITHUB_TOKEN`.
-   Restrict writes to
-   `rendered/*` and protect `build/**` and `source/**` against edits and
-   deletion. Allow GHCR package access for the repository token.
+2. Install a GitHub App with Contents and Workflows write access to this
+   repository and `Gentoli/okd-os-mirrors` (with Actions disabled on the mirror
+   repository). Configure the repository variable `MAINTENANCE_APP_ID` and the
+   secret `MAINTENANCE_APP_PRIVATE_KEY`. The app token updates mirror refs and
+   publishes fork and rendered refs. The workflow token's `actions: write`
+   permission dispatches tags, and the read-only workflow token is passed to
+   Copilot CLI as `COPILOT_GITHUB_TOKEN`. Restrict writes to `rendered/*` and
+   protect `build/**` and `source/**` against edits and deletion. Allow GHCR
+   package access for the repository token.
 3. Use Linux runners with Podman. COSA and Kola require KVM and FUSE.
    Run `mode=rpms` for package-only testing. For `mode=kola`, select one target
    and supply a GHCR node pullspec pinned by digest. Kola compares it with

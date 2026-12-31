@@ -134,6 +134,7 @@ jobs:
         target: [4.20-c9s, 4.22-c9s, 4.22-c10s]
     uses: ./.github/workflows/target.yaml
     permissions:
+      actions: write
       contents: read
       copilot-requests: write
       packages: read

@@ -62,6 +62,13 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=WORK, text=True).rstrip("\n")
 
 
+def required_os_file(head, path):
+    entry = git("ls-tree", head, "--", path)
+    require(entry.startswith(("100644 blob ", "100755 blob ")),
+            f"Missing required OS file in proposed fork: {path}")
+    return git("show", f"{head}:{path}")
+
+
 def output(**values):
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
         for key, value in values.items():
@@ -166,11 +173,12 @@ def validate(head, commits):
         previous = oid
     git("diff", "--check", BASE, head)
     if kind == "os":
-        manifest = git("show", f"{head}:packages-openshift.yaml")
-        build = git("show", f"{head}:build-node-image.sh")
+        manifest = required_os_file(head, "packages-openshift.yaml")
+        build = required_os_file(head, "build-node-image.sh")
+        repo = required_os_file(head, "c9s.repo")
         # Read blobs as data. Use the same EL9 repo checks as the install job.
         (WORK / "packages-openshift.yaml").write_text(manifest)
-        (WORK / "c9s.repo").write_text(git("show", f"{head}:c9s.repo"))
+        (WORK / "c9s.repo").write_text(repo)
         policy(SIG, WORK)
         before_cleanup = manifest.partition("rm -rf /var")[0]
         require("history.sqlite" in before_cleanup and "okd-provenance" in before_cleanup

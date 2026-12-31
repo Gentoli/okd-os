@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+dispatch_token=${DISPATCH_TOKEN:-${GH_TOKEN:-}}
 gh auth setup-git
 key=$TARGET
 if [[ $BUILD_MODE != release ]]; then key="$BUILD_MODE-$TARGET"; fi
@@ -12,7 +13,7 @@ elif [[ $? != 2 ]]; then
     exit 1
 fi
 # Don't let an old scan replace a newer graph after a slow rebase.
-current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
+current=$(GH_TOKEN="$dispatch_token" gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
 [[ $current == "$GITHUB_SHA" ]] || { echo "Default branch advanced. Hydrate again." >&2; exit 1; }
 commit=$(bash scripts/stage.sh "$parent")
 tag="build/$key/$commit"
@@ -31,5 +32,5 @@ if [[ $commit == "$parent" && $FORCE != true && $BUILD_MODE == release ]]; then
     fi
 fi
 git push --atomic --force-with-lease="$branch:$parent" origin "$commit:$branch" "$commit:refs/tags/$tag"
-gh workflow run build.yaml --ref "$tag"
+GH_TOKEN="$dispatch_token" gh workflow run build.yaml --ref "$tag"
 echo "Dispatched [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$commit)" >> "$GITHUB_STEP_SUMMARY"
