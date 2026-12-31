@@ -1,0 +1,18 @@
+{
+  "name": "okd-os",
+  "image": "ghcr.io/gentoli/nix-builds/okd-os:latest",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "ms-vscode.PowerShell",
+        "openai.chatgpt",
+        "anthropic.claude-code",
+        "GitHub.copilot",
+        "GitHub.copilot-chat",
+        "Google.google-antigravity"
+      ]
+    }
+  }
+}
