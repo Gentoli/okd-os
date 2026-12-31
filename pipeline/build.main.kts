@@ -158,6 +158,12 @@ fun WorkflowBuilder.candidate(id: String, deps: List<Job<*>>, inputs: Map<String
         if (id == "compose") uses(action = upload("composition", "evidence"))
     }
 
+fun repoSlug(url: String): String {
+    val prefix = "https://github.com/"
+    require(url.startsWith(prefix) && url.endsWith(".git")) { "Expected GitHub repository URL: $url" }
+    return url.removePrefix(prefix).removeSuffix(".git")
+}
+
 fun WorkflowBuilder.kola(nodeRef: String, deps: List<Job<*>>) =
     job(id = "kola", runsOn = ubuntu, needs = deps, timeoutMinutes = 360,
         env = mapOf("NODE" to nodeRef),
@@ -165,8 +171,9 @@ fun WorkflowBuilder.kola(nodeRef: String, deps: List<Job<*>>) =
             options = listOf("--user 0", "--privileged", "--device /dev/kvm", "--device /dev/fuse", "--tmpfs /tmp"),
             volumes = listOf(VolumeMapping("/var/tmp", "/var/tmp")))) {
         uses(action = checkout)
+        val osRepo = repoSlug(forkRules.getValue(osFork(target.version)).url)
         uses(action = CustomAction("actions", "checkout", "v4", inputs = mapOf(
-            "repository" to "openshift/os", "ref" to plan.getValue("KOLA_SHA"), "path" to "openshift-os",
+            "repository" to osRepo, "ref" to plan.getValue("KOLA_SHA"), "path" to "openshift-os",
             "persist-credentials" to "false")))
         run(command = "bash scripts/kola.sh", env = login)
         uses(action = upload("kola-results", "\${{ runner.temp }}/kola-workdir/tmp"), condition = "always()")

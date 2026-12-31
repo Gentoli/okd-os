@@ -56,6 +56,13 @@ by `fail-fast: false`.
 | `rendered/<target>` | Independent linear history of generated workflows and the exact runtime files they use. Manual runs use `rendered/rpms-<target>` or `rendered/kola-<target>`. |
 | `build/<target>/<sha>` | Tag for dispatch and retry. Manual targets use the same prefixes as their rendered branches. |
 
+[`pipeline/targets.kts`](pipeline/targets.kts) declares build targets, fork
+rules, upstream URLs and branches, allowed patch paths, and Cloud SIG
+exact/shared/fallback branch rules. `pipeline/resolve.main.kts` passes each
+non-CoreOS fork rule to `sync-fork.yaml`, which gives it to `scripts/sync.py`.
+The `coreos/c9s` mapping remains hardcoded in the hydration shell and sync
+fallback.
+
 ## Agentic fork maintenance
 
 [Sync fork](.github/workflows/sync-fork.yaml) runs inside hydration. A current

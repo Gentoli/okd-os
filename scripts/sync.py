@@ -1,4 +1,5 @@
 """Prepare a fork, run Copilot, then check its proposed commits on a separate runner."""
+import json
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,15 @@ RESULT = TMP / "proposal"
 URL, BRANCH, BASE, TARGET = os.environ["REQUEST"].split()
 MARKER = f"PATCH/{BRANCH}"
 IDENTITY = f"{TARGET}\n{URL}\n{BRANCH}"
+KINDS = {"coreos", "os", "openshift-rpm", "sig-rpm"}
+COREOS = {
+    "target": "coreos/c9s",
+    "kind": "coreos",
+    "url": "https://github.com/coreos/rhel-coreos-config.git",
+    "branch": "main",
+    "paths": ["manifest-el9-shared.yaml", "manifest-c9s.yaml", "c9s.repo", "build-args-c9s.conf"],
+    "references": {},
+}
 
 
 def require(ok, reason):
@@ -23,20 +33,24 @@ def require(ok, reason):
 
 def recipe():
     require(re.fullmatch("[0-9a-f]{40}", BASE), "Invalid source revision")
-    if TARGET == "coreos/c9s":
-        kind, url, branch = "coreos", "https://github.com/coreos/rhel-coreos-config.git", "main"
-    elif re.fullmatch(r"(okd/os|rpms/oc)-4\.(20|22)|rpms/crio-credential-provider-4\.22", TARGET):
-        project, version = TARGET.split("/")[1].rsplit("-", 1)
-        kind = "os" if project == "os" else "openshift-rpm"
-        url, branch = f"https://github.com/openshift/{project}.git", f"release-{version}"
+    raw = os.environ.get("RULE", "")
+    if raw:
+        try:
+            rule = json.loads(raw)
+        except json.JSONDecodeError:
+            require(False, "Invalid fork rule")
     else:
-        match = re.fullmatch(r"rpms/(cri-o|cri-tools)-el9-(4\.(?:20|22))", TARGET)
-        require(match, "Unexpected fork target")
-        kind = "sig-rpm"
-        url = f"https://gitlab.com/CentOS/cloud/rpms/{match[1]}.git"
-        branch = f"c10s-sig-cloud-okd-{match[2]}"
-    require((url, branch) == (URL, BRANCH), "Unexpected upstream for fork")
-    return kind
+        require(TARGET == COREOS["target"], "Unexpected fork target")
+        rule = COREOS
+    require(isinstance(rule, dict) and rule.get("target") == TARGET, "Unexpected fork target")
+    require(rule.get("kind") in KINDS, "Invalid fork kind")
+    require((rule.get("url"), rule.get("branch")) == (URL, BRANCH), "Unexpected upstream for fork")
+    require(isinstance(rule.get("paths"), list) and all(isinstance(p, str) for p in rule["paths"]),
+            "Invalid fork paths")
+    require(isinstance(rule.get("references", {}), dict)
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in rule.get("references", {}).items()),
+            "Invalid fork references")
+    return rule
 
 
 def git(*args):
@@ -83,8 +97,8 @@ def prepare(verify):
         output(head=head, stage=f"staging/{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}/{TARGET}")
     else:
         if kind == "sig-rpm":
-            for stream in ("c9s", "c10s"):
-                ref = f"refs/heads/{stream}-sig-cloud-okd-4.20"
+            for stream, branch in RULE.get("references", {}).items():
+                ref = f"refs/heads/{branch}"
                 if git("ls-remote", "--heads", URL, ref):
                     git("fetch", "--no-tags", URL, f"{ref}:refs/heads/reference-{stream}")
         git("config", "user.name", "OKD source maintenance")
@@ -165,16 +179,17 @@ def validate(head, commits):
 
 
 def allowed(path):
-    if kind == "coreos":
-        return path in {"manifest-el9-shared.yaml", "manifest-c9s.yaml", "c9s.repo", "build-args-c9s.conf"}
-    if kind == "os":
-        return path in {"build-node-image.sh", "c9s.repo", "extensions/centos-9.yaml", "packages-openshift.yaml"}
-    if kind == "openshift-rpm":
-        return path == TARGET.split("/")[1].rsplit("-", 1)[0] + ".spec"
-    return path == f"SPECS/{TARGET.split('/')[1].split('-el9-')[0]}.spec" or path.startswith("SOURCES/")
+    for pattern in RULE["paths"]:
+        if pattern.endswith("/*"):
+            if path.startswith(pattern[:-1]):
+                return True
+        elif path == pattern:
+            return True
+    return False
 
 
-kind = recipe()
+RULE = recipe()
+kind = RULE["kind"]
 if sys.argv[1] == "agent":
     maintain(kind)
 else:

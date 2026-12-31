@@ -8,6 +8,14 @@ on:
       request:
         type: string
         required: true
+      rule:
+        type: string
+        required: false
+        default: ''
+      result:
+        type: string
+        required: false
+        default: ''
     outputs:
       sha:
         value: ${{ jobs.sync.outputs.sha }}
@@ -19,6 +27,7 @@ concurrency:
 
 env:
   REQUEST: ${{ inputs.request }}
+  RULE: ${{ inputs.rule }}
   FORK_URL: https://github.com/${{ github.repository }}.git
 
 jobs:
@@ -124,6 +133,23 @@ jobs:
           git push --atomic --force-with-lease="$ref:$OLD" origin \
             "$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED"
           echo "sha=$SIGNED" >> "$GITHUB_OUTPUT"
+      - name: Write sync result
+        if: inputs.result != ''
+        env:
+          RESULT: ${{ inputs.result }}
+          SHA: ${{ steps.publish.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sync-result"
+          printf '%s\n' "$SHA" > "$RUNNER_TEMP/sync-result/$RESULT.sha"
+      - uses: actions/upload-artifact@v4
+        if: inputs.result != ''
+        with:
+          name: sync-result-${{ inputs.result }}
+          path: ${{ runner.temp }}/sync-result
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - name: Remove staging ref
         if: always() && steps.stage.outcome == 'success'
         env:

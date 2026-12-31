@@ -37,11 +37,7 @@ jobs:
       strategy: ${{ steps.plan.outputs.strategy }}
       pins: ${{ steps.plan.outputs.pins }}
       version: ${{ steps.plan.outputs.version }}
-      os: ${{ steps.plan.outputs.os }}
-      oc: ${{ steps.plan.outputs.oc }}
-      provider: ${{ steps.plan.outputs.crio-credential-provider }}
-      crio: ${{ steps.plan.outputs.cri-o }}
-      tools: ${{ steps.plan.outputs.cri-tools }}
+      syncs: ${{ steps.plan.outputs.syncs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,59 +58,27 @@ jobs:
       - if: steps.plan.outputs.strategy == 'skip'
         run: echo "No matching c10s node and no c10s compose base" >> "$GITHUB_STEP_SUMMARY"
 
-  sync-os:
+  sync:
     needs: resolve
-    if: needs.resolve.outputs.os != ''
+    if: >-
+      !cancelled() && needs.resolve.result == 'success' &&
+      needs.resolve.outputs.strategy != 'skip' &&
+      needs.resolve.outputs.syncs != '{"include":[]}'
     permissions:
       contents: write
       copilot-requests: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.syncs) }}
     uses: ./.github/workflows/sync-fork.yaml
     with:
-      lock: os-${{ inputs.target }}
-      request: ${{ needs.resolve.outputs.os }}
-  sync-oc:
-    needs: resolve
-    if: needs.resolve.outputs.oc != ''
-    permissions:
-      contents: write
-      copilot-requests: write
-    uses: ./.github/workflows/sync-fork.yaml
-    with:
-      lock: oc-${{ needs.resolve.outputs.version }}
-      request: ${{ needs.resolve.outputs.oc }}
-  sync-provider:
-    needs: resolve
-    if: needs.resolve.outputs.provider != ''
-    permissions:
-      contents: write
-      copilot-requests: write
-    uses: ./.github/workflows/sync-fork.yaml
-    with:
-      lock: crio-credential-provider-${{ needs.resolve.outputs.version }}
-      request: ${{ needs.resolve.outputs.provider }}
-  sync-crio:
-    needs: resolve
-    if: needs.resolve.outputs.crio != ''
-    permissions:
-      contents: write
-      copilot-requests: write
-    uses: ./.github/workflows/sync-fork.yaml
-    with:
-      lock: crio-${{ inputs.target }}
-      request: ${{ needs.resolve.outputs.crio }}
-  sync-tools:
-    needs: resolve
-    if: needs.resolve.outputs.tools != ''
-    permissions:
-      contents: write
-      copilot-requests: write
-    uses: ./.github/workflows/sync-fork.yaml
-    with:
-      lock: tools-${{ inputs.target }}
-      request: ${{ needs.resolve.outputs.tools }}
+      lock: ${{ matrix.lock }}
+      request: ${{ matrix.request }}
+      rule: ${{ matrix.rule }}
+      result: ${{ matrix.result }}
 
   render:
-    needs: [resolve, sync-os, sync-oc, sync-provider, sync-crio, sync-tools]
+    needs: [resolve, sync]
     if: >-
       !cancelled() && needs.resolve.result == 'success' &&
       needs.resolve.outputs.strategy != 'skip' && !contains(needs.*.result, 'failure')
@@ -129,14 +93,27 @@ jobs:
           go-version: stable
           cache: false
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - uses: actions/download-artifact@v4
+        if: needs.resolve.outputs.syncs != '{"include":[]}'
+        with:
+          pattern: sync-result-${{ inputs.target }}-*
+          path: ${{ runner.temp }}/sync-results
+          merge-multiple: true
+      - name: Load sync results
+        if: needs.resolve.outputs.syncs != '{"include":[]}'
+        run: |
+          set -euo pipefail
+          for pair in os:OS_SHA oc:OC_SHA provider:CRIO_CREDENTIAL_PROVIDER_SHA crio:CRI_O_SHA tools:CRI_TOOLS_SHA; do
+            key=${pair%%:*}
+            var=${pair##*:}
+            file="$RUNNER_TEMP/sync-results/${{ inputs.target }}-$key.sha"
+            if [[ -f $file ]]; then
+              echo "$var=$(cat "$file")" >> "$GITHUB_ENV"
+            fi
+          done
       - env:
           TARGET: ${{ inputs.target }}
           PINS: ${{ needs.resolve.outputs.pins }}
-          OS_SHA: ${{ needs.sync-os.outputs.sha }}
-          OC_SHA: ${{ needs.sync-oc.outputs.sha }}
-          CRIO_CREDENTIAL_PROVIDER_SHA: ${{ needs.sync-provider.outputs.sha }}
-          CRI_O_SHA: ${{ needs.sync-crio.outputs.sha }}
-          CRI_TOOLS_SHA: ${{ needs.sync-tools.outputs.sha }}
           BASE: ${{ inputs.base }}
           VM: ${{ inputs.vm }}
           COSA: ${{ inputs.cosa }}

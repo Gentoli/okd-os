@@ -16,6 +16,10 @@ fun head(url: String, branch: String, optional: Boolean = false) =
     command("git", "ls-remote", "--exit-code", "--heads", url, "refs/heads/$branch",
             missing = optional)?.let { sha(it.substringBefore('\t')) }
 
+fun forkRule(target: String) = forkRules[target] ?: error("Unknown fork target: $target")
+
+fun expand(pattern: String?, version: String) = pattern?.replace("{okd_version}", version)
+
 val target = targets.getValue(args.single())
 val pins = linkedMapOf<String, String>()
 fun centosImage(): String {
@@ -30,30 +34,74 @@ fun output(name: String, value: String) {
     System.getenv("GITHUB_OUTPUT")?.let { File(it).appendText("$line\n") } ?: println(line)
 }
 
+data class SyncRequest(val name: String, val lock: String, val request: String, val rule: ForkRule)
+val syncRequests = mutableListOf<SyncRequest>()
+
+fun syncName(name: String) = when (name) {
+    "crio-credential-provider" -> "provider"
+    "cri-o" -> "crio"
+    "cri-tools" -> "tools"
+    else -> name
+}
+
+fun addSync(component: String, request: String, rule: ForkRule) {
+    val name = syncName(component)
+    val lock = when (name) {
+        "os" -> "os-${target.key}"
+        "oc" -> "oc-${target.version}"
+        "provider" -> "crio-credential-provider-${target.version}"
+        "crio" -> "crio-${target.key}"
+        "tools" -> "tools-${target.key}"
+        else -> error("Unknown sync component: $name")
+    }
+    require(syncRequests.none { it.name == name }) { "Duplicate sync component: $name" }
+    syncRequests += SyncRequest(name, lock, request, rule)
+}
+
+fun syncsJson(): String = buildString {
+    append("{\"include\":[")
+    syncRequests.forEachIndexed { index, sync ->
+        if (index > 0) append(",")
+        append("{\"name\":").append(json(sync.name))
+        append(",\"result\":").append(json("${target.key}-${sync.name}"))
+        append(",\"lock\":").append(json(sync.lock))
+        append(",\"request\":").append(json(sync.request))
+        append(",\"rule\":").append(json(sync.rule.toJson()))
+        append("}")
+    }
+    append("]}")
+}
+
 fun resolveSources() {
     output("version", target.version)
     for (rpm in target.components) {
-        val url = "https://github.com/${rpm.repository}.git"
-        val revision = head(url, target.osBranch)!!
-        if (rpm.fork == null) {
+        val rule = rpm.fork?.let { forkRule(it) }
+        val url = rule?.url ?: "https://github.com/${rpm.repository}.git"
+        val branch = rule?.branch ?: target.osBranch
+        val revision = head(url, branch)!!
+        if (rule == null) {
             pins[key(rpm.name)] = revision
         } else {
-            output(rpm.name, "$url ${target.osBranch} $revision ${rpm.fork}")
+            addSync(rpm.name, "$url $branch $revision ${rpm.fork}", rule)
             pins["${key(rpm.name)}_UPSTREAM"] = revision
         }
     }
     for ((pkg, url) in target.sig) {
-        val exact = if (pkg == "conmon-rs") {
-            if (target.el == "10") "cloud10s-okd-${target.version}-el10s" else null
-        } else "${target.stream}-sig-cloud-okd-${target.version}"
-        val direct = exact?.let { head(url, it, optional = true) }
-        val revision = direct ?: if (pkg == "conmon-rs") {
-            head(url, "${target.stream}-sig-cloud")!!
+        val source = sigSourcesByName.getValue(pkg)
+        require(source.url == url) { "Source URL mismatch for $pkg" }
+        val direct = expand(source.exact[target.el], target.version)
+            ?.let { head(url, it, optional = true) }
+        val shared = source.shared[target.el]
+        val fallback = expand(source.fallback[target.el], target.version)
+        val revision = direct ?: if (shared != null) {
+            head(url, shared)!!
         } else {
             check(target.el == "9") { "No source for $pkg on ${target.key}" }
-            val base = "c10s-sig-cloud-okd-${target.version}"
+            val base = fallback ?: error("No fallback branch for $pkg on ${target.key}")
+            val forkTarget = sigFork(pkg, target.version)
+            val rule = forkRule(forkTarget)
             val upstream = head(url, base)!!
-            output(pkg, "$url $base $upstream rpms/$pkg-el9-${target.version}")
+            addSync(pkg, "$url $base $upstream $forkTarget", rule)
             pins["${key(pkg)}_UPSTREAM"] = upstream
             continue
         }
@@ -75,8 +123,8 @@ fun resolve() {
     pins["STRATEGY"] = route
     if (route == "skip") return
     for (name in listOf("PAYLOAD", "RELEASE_TAG", "RELEASE_SHA", "UPSTREAM")) pins[name] = facts.getValue(name)
-    val os = "https://github.com/openshift/os.git"
-    val revision = head(os, target.osBranch)!!
+    val osRule = forkRule(osFork(target.version))
+    val revision = head(osRule.url, osRule.branch)!!
     pins["KOLA_SHA"] = revision
     if (mode == "kola") {
         pins["TEST_NODE"] = image(System.getenv("TEST_NODE"))
@@ -84,7 +132,7 @@ fun resolve() {
     }
     pins["CENTOS"] = centosImage()
     if (route == "compose") {
-        output("os", "$os ${target.osBranch} $revision okd/os-${target.version}")
+        addSync("os", "${osRule.url} ${osRule.branch} $revision ${osRule.target}", osRule)
         resolveSources()
     }
     val toolkit = facts["TOOLKIT"]
@@ -97,6 +145,7 @@ fun resolve() {
 
 resolve()
 output("strategy", pins.getValue("STRATEGY"))
+output("syncs", syncsJson())
 // One line of inert, whitespace-separated assignments. Never source this data.
 output("pins", pins.entries.joinToString(" ") { (name, value) ->
     require((name == "UPSTREAM" && value.isEmpty()) || value.matches(Regex("[A-Za-z0-9@./:_+-]+"))) { "Invalid $name" }

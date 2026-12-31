@@ -1,5 +1,6 @@
 """Offline integration checks. Git, Kotlin, workflow-kt, jq and actionlint are real."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -69,6 +70,12 @@ echo "$GITHUB_SHA" """)
         if not fail:
             outputs = assignments((self.root / "outputs").read_text())
             self.env["PINS"] = outputs["pins"]
+            for sync in json.loads(outputs["syncs"])["include"]:
+                name = sync["name"]
+                outputs[name] = sync["request"]
+                outputs[f"{name}_rule"] = sync["rule"]
+                outputs[f"{name}_lock"] = sync["lock"]
+                outputs[f"{name}_result"] = sync["result"]
             return outputs
 
     def render(self, target):
@@ -115,6 +122,15 @@ echo "$GITHUB_SHA" """)
         for target, count in [("4.22-c9s", 9), ("4.20-c9s", 8), ("4.22-c10s", 0)]:
             with self.subTest(target=target):
                 outputs = self.resolve(target)
+                if target == "4.22-c9s":
+                    for package, key in (("cri-o", "crio"), ("cri-tools", "tools")):
+                        rule = json.loads(outputs[f"{key}_rule"])
+                        self.assertEqual(rule["kind"], "sig-rpm")
+                        self.assertEqual(rule["references"], {
+                            "c9s": "c9s-sig-cloud-okd-4.20", "c10s": "c10s-sig-cloud-okd-4.20"})
+                        self.assertIn(f"SPECS/{package}.spec", rule["paths"])
+                        self.assertEqual(outputs[f"{key}_lock"], f"{key}-4.22-c9s")
+                        self.assertEqual(outputs[f"{key}_result"], f"4.22-c9s-{key}")
                 jobs = self.render(target)
                 rpm = {job for job in jobs if job.startswith("rpm-")}
                 self.assertEqual(len(rpm), count)
@@ -124,7 +140,7 @@ echo "$GITHUB_SHA" """)
                     version = target.split("-")[0]
                     self.check_recipes(jobs, version)
                     self.assertEqual(outputs["oc"], f"https://github.com/openshift/oc.git release-{version} {REV} rpms/oc-{version}")
-                    self.assertEqual("crio-credential-provider" in outputs, count == 9)
+                    self.assertEqual("provider" in outputs, count == 9)
                     self.assertIn("os", outputs)
                     self.assertEqual(set(jobs["repository"]["needs"]), rpm)
                     self.assertEqual(jobs["install"]["needs"], ["repository"])
@@ -132,7 +148,7 @@ echo "$GITHUB_SHA" """)
                     for job in ("node", "toolkit"):
                         self.assertEqual(jobs[job]["needs"], ["compose"])
                     if count == 9:
-                        self.assertIn("cri-o", outputs)
+                        self.assertIn("crio", outputs)
                         self.assertEqual(jobs["rpm-cri-o"]["env"]["SOURCE_SHA"], FORK)
                         self.assertEqual(jobs["rpm-conmon-rs"]["env"]["SOURCE_SHA"], REV)
                         first = self.workflow.read_bytes()
@@ -143,8 +159,8 @@ echo "$GITHUB_SHA" """)
                 else:
                     self.assertNotIn("os", outputs)
                     self.assertNotIn("oc", outputs)
-                    self.assertNotIn("crio-credential-provider", outputs)
-                    self.assertNotIn("cri-o", outputs)
+                    self.assertNotIn("provider", outputs)
+                    self.assertNotIn("crio", outputs)
                     self.assertNotIn("compose", jobs)
                     self.assertNotIn("repository", jobs)
 
@@ -163,7 +179,14 @@ echo "$GITHUB_SHA" """)
     def test_manual_rpm(self):
         outputs = self.resolve("4.22-c10s", mode="rpms")
         self.assertIn("rpms/oc-4.22", outputs["oc"])
-        self.assertIn("rpms/crio-credential-provider-4.22", outputs["crio-credential-provider"])
+        self.assertIn("rpms/crio-credential-provider-4.22", outputs["provider"])
+        oc_rule = json.loads(outputs["oc_rule"])
+        self.assertEqual(oc_rule["target"], "rpms/oc-4.22")
+        self.assertEqual(oc_rule["kind"], "openshift-rpm")
+        self.assertEqual(oc_rule["paths"], ["oc.spec"])
+        self.assertEqual(outputs["oc_result"], "4.22-c10s-oc")
+        provider_rule = json.loads(outputs["provider_rule"])
+        self.assertEqual(provider_rule["paths"], ["crio-credential-provider.spec"])
         jobs = self.render("4.22-c10s")
         self.check_recipes(jobs, "4.22")
         self.assertIn("install", jobs)
