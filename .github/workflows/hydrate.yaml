@@ -103,7 +103,7 @@ jobs:
     if: inputs.mode != 'rpms'
     needs: select
     permissions:
-      contents: write
+      contents: read
       copilot-requests: write
     uses: ./.github/workflows/sync-fork.yaml
     with:
@@ -134,7 +134,7 @@ jobs:
         target: [4.20-c9s, 4.22-c9s, 4.22-c10s]
     uses: ./.github/workflows/target.yaml
     permissions:
-      contents: write
+      contents: read
       copilot-requests: write
       packages: read
     with:

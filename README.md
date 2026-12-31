@@ -75,15 +75,14 @@ clean rebases. The two CentOS targets share the same 4.22 OpenShift forks.
 
 ```mermaid
 flowchart TD
-    subgraph maintain["maintain · read-only repository access"]
+    subgraph run["sync-fork.yaml · one job, read-only GitHub token"]
         Check[Check upstream and fork history] -->|Current| Reuse[Reuse SHA]
         Check -->|New or stale| Marker[Prepare marker on pinned upstream]
         Marker --> Review[Copilot reviews patches and resolves conflicts]
         Review --> Bundle[Git bundle and ordered commit IDs]
-    end
-    subgraph publish["sync · separate runner with contents write"]
         Bundle --> Verify[Re-fetch and validate stack]
-        Verify --> Sign[Sign on staging branch]
+        Verify --> App[Mint app token]
+        App --> Sign[Sign on staging branch]
         Sign --> Publish[Check signed tree and publish with lease]
         Publish --> Pin[Retain source tag and return SHA]
         Reuse --> Pin

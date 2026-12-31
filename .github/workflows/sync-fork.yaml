@@ -31,16 +31,14 @@ env:
   FORK_URL: https://github.com/${{ github.repository }}.git
 
 jobs:
-  maintain:
+  sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
       copilot-requests: write
     outputs:
-      old: ${{ steps.prepare.outputs.old }}
-      update: ${{ steps.prepare.outputs.update }}
-      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha: ${{ steps.publish.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,40 +59,14 @@ jobs:
           OLD: ${{ steps.prepare.outputs.old }}
           MARKER: ${{ steps.prepare.outputs.marker }}
         run: python3 scripts/sync.py agent
-      - id: upload
-        if: steps.prepare.outputs.update == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fork-${{ inputs.lock }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/proposal/
-          if-no-files-found: error
-          retention-days: 1
-
-  sync:
-    needs: maintain
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      sha: ${{ steps.publish.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - id: app
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.MAINTENANCE_APP_ID }}
           private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
-      - uses: actions/download-artifact@v4
-        if: needs.maintain.outputs.update == 'true'
-        with:
-          artifact-ids: ${{ needs.maintain.outputs.artifact }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/proposal/
       - id: verify
         env:
-          EXPECTED_OLD: ${{ needs.maintain.outputs.old }}
+          EXPECTED_OLD: ${{ steps.prepare.outputs.old }}
         run: python3 scripts/sync.py verify
       - name: Stage the upstream parent
         id: stage

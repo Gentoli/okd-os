@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -68,8 +69,10 @@ def output(**values):
 
 
 def prepare(verify):
-    # Re-fetch trusted refs on the signing runner. Never import the agent's
+    # Re-fetch trusted refs into a fresh directory. Never import the agent's
     # working directory, Git configuration, hooks or executable scripts.
+    if verify and WORK.exists():
+        shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     git("init", "-q")
     git("remote", "add", "origin", os.environ["FORK_URL"])

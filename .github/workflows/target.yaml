@@ -62,7 +62,7 @@ jobs:
       needs.resolve.outputs.strategy != 'skip' &&
       needs.resolve.outputs.syncs != '{"include":[]}'
     permissions:
-      contents: write
+      contents: read
       copilot-requests: write
     strategy:
       fail-fast: false

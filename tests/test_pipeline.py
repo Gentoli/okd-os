@@ -286,22 +286,20 @@ echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
 
         def maintain(scenario, base):
             env.update(SCENARIO=scenario, REQUEST=f"{url} main {base} coreos/c9s")
-            agent = self.root / scenario
-            signer = self.root / (scenario + "-verify")
-            plan = phase(agent, "prepare")
+            work = self.root / scenario
+            plan = phase(work, "prepare")
             self.assertEqual(plan["update"], "false" if scenario == "current" else "true")
             if scenario != "current":
-                phase(agent, "agent", OLD=plan["old"], MARKER=plan["marker"], fail=scenario == "broken")
+                phase(work, "agent", OLD=plan["old"], MARKER=plan["marker"], fail=scenario == "broken")
                 if scenario == "broken":
                     return
-                shutil.copytree(agent / "proposal", signer / "proposal")
                 if scenario == "tampered":
-                    (signer / "proposal/commits").write_text(REV)
-            verified = phase(signer, "verify", EXPECTED_OLD=plan["old"],
+                    (work / "proposal/commits").write_text(REV)
+            verified = phase(work, "verify", EXPECTED_OLD=plan["old"],
                              fail=scenario in ("unexpected", "tampered"))
             if verified:
                 self.assertEqual(verified["old"], plan["old"])
-                return run("git", "show", verified["head"] + ":manifest-el9-shared.yaml", cwd=signer / "fork")
+                return run("git", "show", verified["head"] + ":manifest-el9-shared.yaml", cwd=work / "fork")
 
         original = commit("upstream", "manifest-el9-shared.yaml")
         self.assertEqual(maintain("missing", original), "upstream")
