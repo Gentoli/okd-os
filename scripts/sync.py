@@ -1,0 +1,182 @@
+"""Prepare a fork, run Copilot, then check its proposed commits on a separate runner."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from repository import policy, SIG
+
+ROOT = Path(__file__).resolve().parents[1]
+TMP = Path(os.environ["RUNNER_TEMP"])
+WORK = TMP / "fork"
+RESULT = TMP / "proposal"
+URL, BRANCH, BASE, TARGET = os.environ["REQUEST"].split()
+MARKER = f"PATCH/{BRANCH}"
+IDENTITY = f"{TARGET}\n{URL}\n{BRANCH}"
+
+
+def require(ok, reason):
+    if not ok:
+        sys.exit(reason)
+
+
+def recipe():
+    require(re.fullmatch("[0-9a-f]{40}", BASE), "Invalid source revision")
+    if TARGET == "coreos/c9s":
+        kind, url, branch = "coreos", "https://github.com/coreos/rhel-coreos-config.git", "main"
+    elif re.fullmatch(r"(okd/os|rpms/oc)-4\.(20|22)|rpms/crio-credential-provider-4\.22", TARGET):
+        project, version = TARGET.split("/")[1].rsplit("-", 1)
+        kind = "os" if project == "os" else "openshift-rpm"
+        url, branch = f"https://github.com/openshift/{project}.git", f"release-{version}"
+    else:
+        match = re.fullmatch(r"rpms/(cri-o|cri-tools)-el9-(4\.(?:20|22))", TARGET)
+        require(match, "Unexpected fork target")
+        kind = "sig-rpm"
+        url = f"https://gitlab.com/CentOS/cloud/rpms/{match[1]}.git"
+        branch = f"c10s-sig-cloud-okd-{match[2]}"
+    require((url, branch) == (URL, BRANCH), "Unexpected upstream for fork")
+    return kind
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=WORK, text=True).rstrip("\n")
+
+
+def output(**values):
+    with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+        for key, value in values.items():
+            print(f"{key}={value}", file=stream)
+
+
+def prepare(verify):
+    # Re-fetch trusted refs on the signing runner. Never import the agent's
+    # working directory, Git configuration, hooks or executable scripts.
+    WORK.mkdir(parents=True)
+    git("init", "-q")
+    git("remote", "add", "origin", os.environ["FORK_URL"])
+    git("fetch", "--no-tags", URL, f"refs/heads/{BRANCH}:refs/heads/upstream")
+    require(git("rev-parse", "upstream") == BASE, "Upstream moved. Hydrate again.")
+    old = git("ls-remote", "--heads", "origin", f"refs/heads/{TARGET}").partition("\t")[0]
+    if verify:
+        require(old == os.environ["EXPECTED_OLD"], "Fork moved during maintenance")
+    marker = ""
+    if old:
+        git("fetch", "--no-tags", "origin", f"refs/heads/{TARGET}:refs/heads/previous")
+        require(git("rev-parse", "previous") == old, "Fork moved during fetch")
+        marker = git("log", "--first-parent", "--fixed-strings", f"--grep={MARKER}", "-1", "--format=%H", old)
+        if marker:
+            require(git("show", "-s", "--format=%s", marker) == MARKER, "Invalid patch marker")
+            parent = git("rev-parse", f"{marker}^")
+            git("merge-base", "--is-ancestor", parent, BASE)
+            if parent == BASE:
+                output(update="false", old=old, head=old, work=WORK, target=TARGET)
+                return
+        else:
+            git("merge-base", old, BASE)  # legacy fork must share source history
+
+    if verify:
+        git("fetch", "--no-tags", str(RESULT / "fork.bundle"), "refs/heads/candidate:refs/heads/candidate")
+        head = git("rev-parse", "candidate")
+        validate(head, (RESULT / "commits").read_text().split())
+        git("symbolic-ref", "HEAD", "refs/heads/candidate")
+        output(head=head, stage=f"staging/{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}/{TARGET}")
+    else:
+        if kind == "sig-rpm":
+            for stream in ("c9s", "c10s"):
+                ref = f"refs/heads/{stream}-sig-cloud-okd-4.20"
+                if git("ls-remote", "--heads", URL, ref):
+                    git("fetch", "--no-tags", URL, f"{ref}:refs/heads/reference-{stream}")
+        git("config", "user.name", "OKD source maintenance")
+        git("config", "user.email", "okd-os@users.noreply.github.com")
+        git("switch", "-q", "-c", "candidate", BASE)
+        with (WORK / ".okd-fork").open("x") as identity:
+            print(IDENTITY, file=identity)
+        git("add", "-f", ".okd-fork")
+        git("commit", "-qm", MARKER)
+        output(marker=marker)
+    output(update="true", old=old, target=TARGET, base=BASE, work=WORK)
+
+
+def maintain(kind):
+    prompts = ROOT / ".github/prompts"
+    instructions = "\n\n".join((prompts / f"{p}.md").read_text() for p in ("fork-maintenance", kind))
+    context = (f"Target {TARGET}\nUpstream {URL} {BRANCH} {BASE}\n"
+               f"Previous tip {os.environ['OLD'] or 'absent'}\nPrevious marker {os.environ['MARKER'] or 'absent'}\n"
+               f"New marker {git('rev-parse', 'HEAD')}\n")
+    answer = subprocess.check_output([
+        "copilot", "-p", f"{instructions}\n\n{context}", "--model", "gpt-6-luna",
+        "--no-auto-update", "--no-custom-instructions", "--disable-builtin-mcps",
+        "--allow-tool=write", "--allow-tool=shell", "--deny-tool=shell(git push)",
+        "--no-ask-user", "-s",
+    ], cwd=WORK, text=True)
+    # Prefix each line so a model response cannot issue runner commands.
+    for line in answer.splitlines():
+        print(f"Copilot | {line}")
+    reports = [line for line in answer.splitlines() if line.startswith("COMMIT_OIDS:")]
+    require(len(reports) == 1 and answer.rstrip().endswith(reports[0]), "Missing final COMMIT_OIDS report")
+    commits = reports[0].split()[1:]
+    require(commits and all(re.fullmatch("[0-9a-f]{40}", c) for c in commits), "Invalid commit list")
+    require(not git("status", "--porcelain") and git("rev-parse", "HEAD") == commits[-1],
+            "Uncommitted work or wrong reported tip")
+    RESULT.mkdir()
+    (RESULT / "commits").write_text("\n".join(commits) + "\n")
+    git("bundle", "create", str(RESULT / "fork.bundle"), "refs/heads/candidate", f"^{BASE}")
+
+
+def validate(head, commits):
+    require(commits and commits[-1] == head, "Proposal tip differs from reported tip")
+    previous = BASE
+    for i, oid in enumerate(commits):
+        require(re.fullmatch("[0-9a-f]{40}", oid) and git("show", "-s", "--format=%P", oid) == previous,
+                "Commit list must be the complete linear stack on the pinned upstream")
+        subject = git("show", "-s", "--format=%s", oid)
+        paths = git("diff", "--no-renames", "--name-only", previous, oid).splitlines()
+        if i == 0:
+            require(subject == MARKER and paths == [".okd-fork"]
+                    and git("ls-tree", oid, ".okd-fork").startswith("100644 ")
+                    and git("show", f"{oid}:.okd-fork") == IDENTITY,
+                    "Invalid fork identity commit")
+        else:
+            require(not subject.startswith("PATCH/") and paths, "Unexpected marker or empty adaptation")
+            for path in paths:
+                require(allowed(path) and git("ls-tree", oid, "--", path).startswith(("100644 ", "100755 ")),
+                        f"Unexpected fork change: {path}")
+        previous = oid
+    git("diff", "--check", BASE, head)
+    if kind == "os":
+        manifest = git("show", f"{head}:packages-openshift.yaml")
+        build = git("show", f"{head}:build-node-image.sh")
+        # Read blobs as data. Use the same EL9 repo checks as the install job.
+        (WORK / "packages-openshift.yaml").write_text(manifest)
+        (WORK / "c9s.repo").write_text(git("show", f"{head}:c9s.repo"))
+        policy(SIG, WORK)
+        before_cleanup = manifest.partition("rm -rf /var")[0]
+        require("history.sqlite" in before_cleanup and "okd-provenance" in before_cleanup
+                and "secret.repo" in before_cleanup and "secret.repo" in build
+                and "includepkgs=" not in build, "Missing OS repository policy or evidence")
+    elif kind == "openshift-rpm":
+        if TARGET.startswith("rpms/oc-"):
+            require(not re.search(r"(?im)^BuildRequires:\s*goversioninfo\b", git("show", f"{head}:oc.spec")),
+                    "oc must use the supplied Go tool")
+        else:
+            require(re.search(r"(?m)^(Provides|Name):\s*ose-crio-credential-provider\b",
+                              git("show", f"{head}:crio-credential-provider.spec")), "Missing OS capability")
+
+
+def allowed(path):
+    if kind == "coreos":
+        return path in {"manifest-el9-shared.yaml", "manifest-c9s.yaml", "c9s.repo", "build-args-c9s.conf"}
+    if kind == "os":
+        return path in {"build-node-image.sh", "c9s.repo", "extensions/centos-9.yaml", "packages-openshift.yaml"}
+    if kind == "openshift-rpm":
+        return path == TARGET.split("/")[1].rsplit("-", 1)[0] + ".spec"
+    return path == f"SPECS/{TARGET.split('/')[1].split('-el9-')[0]}.spec" or path.startswith("SOURCES/")
+
+
+kind = recipe()
+if sys.argv[1] == "agent":
+    maintain(kind)
+else:
+    require(sys.argv[1] in ("prepare", "verify"), "Unknown sync phase")
+    prepare(sys.argv[1] == "verify")

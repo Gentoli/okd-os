@@ -75,37 +75,57 @@ class Candidate : JobOutputs() {
 }
 fun output(job: Job<Candidate>, field: String = "image") = "\${{ needs.${job.id}.outputs.$field }}"
 
-fun WorkflowBuilder.packageJob(pkg: String, repo: String?, revision: String): Job<*> {
-    val env = mutableMapOf("COMPONENT" to pkg, "SOURCE_SHA" to sha(revision))
-    if (repo == null) {
-        val fallback = pins["${key(pkg)}_UPSTREAM"]
-        env["SOURCE_URL"] = if (fallback == null) "https://gitlab.com/CentOS/cloud/rpms/$pkg.git"
-            else "https://github.com/$owner.git"
-        if (fallback != null) env["SOURCE_BASE"] = sha(fallback)
+fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
+    val (name, repo, spec, builder, fork) = rpm
+    val id = key(name)
+    val maintained = fork != null || (builder == Builder.SIG && "${id}_UPSTREAM" in pins)
+    val revision = sha(if (maintained) required("${id}_SHA") else pins.getValue(id))
+    val env = mutableMapOf("COMPONENT" to name, "SOURCE_SHA" to revision, "SPEC" to spec,
+                           "GOTOOLCHAIN" to "auto")
+    if (maintained) env["SOURCE_BASE"] = sha(pins.getValue("${id}_UPSTREAM"))
+    if (builder == Builder.SIG) env["SOURCE_URL"] = if (maintained) "https://github.com/$owner.git" else repo
+    if (builder == Builder.OC) {
+        // Shallow checkouts have no release tags. Standalone RPM runs have no payload.
+        val version = plan["RELEASE_TAG"]?.substringBefore('-') ?: "${target.version}.0"
+        require(version.substringBeforeLast('.') == target.version && version.substringAfterLast('.').toUIntOrNull() != null)
+        env["RPM_VERSION"] = version
+        env["SOURCE_GIT_TAG"] = "v$version-${revision.take(7)}"
     }
-    return job(id = "rpm-$pkg", runsOn = ubuntu, container = centos(), timeoutMinutes = 240, env = env) {
-        run(command = "dnf install -y git tar gzip")
+    return job(id = "rpm-$name", runsOn = ubuntu, container = centos(), timeoutMinutes = 240, env = env) {
+        run(command = "dnf install -y git tar gzip dnf-plugins-core")
         uses(action = checkout)
-        if (repo != null) {
-            run(command = "bash scripts/upstream-tools.sh")
-            uses(action = CustomLocalAction("./.github/actions/build-upstream-rpm", mapOf(
-                "repository" to repo, "component" to pkg, "os-version" to target.el,
-                "spec-file" to (if (pkg == "kubernetes") "openshift.spec" else "$pkg.spec"),
-                "revision" to revision)))
-        } else run(command = "bash scripts/sig.sh")
-        uses(action = upload("rpm-$pkg", if (repo == null) "rpmbuild/**/RPMS/**/*.rpm"
-            else "source/*/_rpmbuild/RPMS/**/*.rpm"))
+        if (builder == Builder.SIG) {
+            run(command = "bash scripts/sig.sh")
+        } else {
+            uses(action = CustomAction("actions", "checkout", "v4", inputs = mapOf(
+                "repository" to (if (maintained) owner else repo), "ref" to revision,
+                "path" to "source", "persist-credentials" to "false")))
+            run(command = "git config --global --add safe.directory \"\$GITHUB_WORKSPACE/source\"")
+            val tools = if (builder == Builder.KUBERNETES) " createrepo_c" else ""
+            run(command = """
+                dnf config-manager --set-enabled crb
+                dnf install -y rpm-build gcc gcc-c++ make golang$tools
+                dnf builddep -y source/$spec
+            """.trimIndent())
+            when (builder) {
+                Builder.KUBERNETES -> run(command = "cd source && SKIP_DIST=0 ./openshift-hack/build-rpms.sh")
+                Builder.OC -> run(command = """
+                    GOBIN=/usr/local/bin go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0
+                    cd source
+                    make rpm-build RPM_BUILDFLAGS=-bb RPM_VERSION="${'$'}RPM_VERSION" \
+                        SOURCE_GIT_TAG="${'$'}SOURCE_GIT_TAG" SOURCE_GIT_COMMIT="${'$'}SOURCE_SHA"
+                """.trimIndent())
+                Builder.PROVIDER -> run(command = "cd source && bash ../scripts/provider.sh")
+                Builder.SIG -> error("External RPM in OpenShift build")
+            }
+        }
+        uses(action = upload("rpm-$name", builder.artifacts))
     }
 }
 
 fun WorkflowBuilder.repository(): Job<*> {
-    val upstream = target.components.map { (name, repo) -> packageJob(name, repo, pins.getValue(key(name))) }
-    val sig = target.sig.map { name ->
-        val id = key(name)
-        val revision = if ("${id}_UPSTREAM" in pins) required("${id}_SHA") else pins.getValue(id)
-        packageJob(name, null, revision)
-    }
-    val assemble = job(id = "repository", runsOn = ubuntu, needs = upstream + sig) {
+    val rpms = (target.components + target.sig).map { packageJob(it) }
+    val assemble = job(id = "repository", runsOn = ubuntu, needs = rpms) {
         uses(action = checkout)
         if (route == "compose") uses(action = CustomAction("actions", "checkout", "v4",
             inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
@@ -173,7 +193,7 @@ fun WorkflowBuilder.overlays(base: Job<Candidate>?) {
 }
 
 workflow(name = "OKD ${target.key} · $route", on = listOf(WorkflowDispatch()),
-    targetFileName = "build.yml", gitRootDir = Path.of(required("RENDER_DIR")).toAbsolutePath(),
+    targetFileName = "build.yaml", gitRootDir = Path.of(required("RENDER_DIR")).toAbsolutePath(),
     permissions = read, env = plan, consistencyCheckJobConfig = ConsistencyCheckJobConfig.Disabled) {
     when (route) {
         "kola" -> kola(image(pins.getValue("TEST_NODE")), emptyList())

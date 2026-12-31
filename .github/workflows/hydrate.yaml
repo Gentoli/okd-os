@@ -5,6 +5,7 @@ on:
     paths:
       - pipeline/**
       - scripts/**
+      - .github/prompts/**
       - .github/actions/**
       - .github/workflows/**
       - Dockerfile*
@@ -66,21 +67,22 @@ jobs:
           # shellcheck disable=SC2129
           echo "request=$url main $rev coreos/c9s" >> "$GITHUB_OUTPUT"
           echo "cosa=$cosa@$digest" >> "$GITHUB_OUTPUT"
-          echo "key=$(git hash-object .github/workflows/build-scos-base.yml)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git hash-object .github/workflows/build-scos-base.yaml)" >> "$GITHUB_OUTPUT"
 
   sync-coreos:
     if: inputs.mode != 'rpms'
     needs: select
     permissions:
       contents: write
-    uses: ./.github/workflows/sync-fork.yml
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
     with:
       lock: coreos-c9s
       request: ${{ needs.select.outputs.request }}
 
   base:
     needs: [select, sync-coreos]
-    uses: ./.github/workflows/build-scos-base.yml
+    uses: ./.github/workflows/build-scos-base.yaml
     permissions:
       contents: read
       packages: write
@@ -99,9 +101,10 @@ jobs:
       fail-fast: false
       matrix:
         target: [4.20-c9s, 4.22-c9s, 4.22-c10s]
-    uses: ./.github/workflows/target.yml
+    uses: ./.github/workflows/target.yaml
     permissions:
       contents: write
+      copilot-requests: write
       packages: read
     with:
       target: ${{ matrix.target }}
@@ -113,4 +116,4 @@ jobs:
       vm: ${{ needs.base.outputs.vm }}
       cosa: ${{ needs.select.outputs.cosa }}
     secrets:
-      app-key: ${{ secrets.HYDRATION_APP_PRIVATE_KEY }}
+      app-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}

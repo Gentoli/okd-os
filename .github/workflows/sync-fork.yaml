@@ -1,0 +1,132 @@
+name: Maintain one fork
+on:
+  workflow_call:
+    inputs:
+      lock:
+        type: string
+        required: true
+      request:
+        type: string
+        required: true
+    outputs:
+      sha:
+        value: ${{ jobs.sync.outputs.sha }}
+
+permissions: {}
+concurrency:
+  group: fork-${{ inputs.lock }}
+  cancel-in-progress: false
+
+env:
+  REQUEST: ${{ inputs.request }}
+  FORK_URL: https://github.com/${{ github.repository }}.git
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      copilot-requests: write
+    outputs:
+      old: ${{ steps.prepare.outputs.old }}
+      update: ${{ steps.prepare.outputs.update }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prepare
+        run: python3 scripts/sync.py prepare
+      - uses: actions/setup-node@v4
+        if: steps.prepare.outputs.update == 'true'
+        with:
+          node-version: '24'
+      - name: Install Copilot CLI
+        if: steps.prepare.outputs.update == 'true'
+        run: npm install --global @github/copilot@1.0.129
+      - name: Review upstream and maintain the patch stack
+        if: steps.prepare.outputs.update == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.prepare.outputs.old }}
+          MARKER: ${{ steps.prepare.outputs.marker }}
+        run: python3 scripts/sync.py agent
+      - id: upload
+        if: steps.prepare.outputs.update == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-${{ inputs.lock }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proposal/
+          if-no-files-found: error
+          retention-days: 1
+
+  sync:
+    needs: maintain
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.publish.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.maintain.outputs.update == 'true'
+        with:
+          artifact-ids: ${{ needs.maintain.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/proposal/
+      - id: verify
+        env:
+          EXPECTED_OLD: ${{ needs.maintain.outputs.old }}
+        run: python3 scripts/sync.py verify
+      - name: Stage the upstream parent
+        id: stage
+        if: steps.verify.outputs.update == 'true'
+        working-directory: ${{ steps.verify.outputs.work }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.verify.outputs.base }}
+          STAGE: ${{ steps.verify.outputs.stage }}
+        run: |
+          gh auth setup-git
+          git push origin "$BASE:refs/heads/$STAGE"
+      - id: sign
+        if: steps.verify.outputs.update == 'true'
+        uses: pgaskin/push-signed-commits@v1.2.1
+        with:
+          path: ${{ steps.verify.outputs.work }}
+          repository: ${{ github.repository }}
+          branch: ${{ steps.verify.outputs.stage }}
+          revision: ${{ steps.verify.outputs.base }}..${{ steps.verify.outputs.head }}
+          github-token: ${{ github.token }}
+      - id: publish
+        working-directory: ${{ steps.verify.outputs.work }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.verify.outputs.old }}
+          HEAD_SHA: ${{ steps.verify.outputs.head }}
+          TARGET: ${{ steps.verify.outputs.target }}
+          STAGE: ${{ steps.verify.outputs.stage }}
+          SIGNED: ${{ steps.sign.outputs.pushed-oid }}
+        run: |
+          gh auth setup-git
+          ref="refs/heads/$TARGET"
+          if [[ $HEAD_SHA == "$OLD" ]]; then
+            SIGNED=$OLD
+          else
+            git fetch --no-tags origin "refs/heads/$STAGE"
+            test "$(git rev-parse FETCH_HEAD)" = "$SIGNED"
+            git diff --exit-code "$HEAD_SHA" "$SIGNED"
+          fi
+          git push --atomic --force-with-lease="$ref:$OLD" origin \
+            "$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED"
+          echo "sha=$SIGNED" >> "$GITHUB_OUTPUT"
+      - name: Remove staging ref
+        if: always() && steps.stage.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ steps.verify.outputs.stage }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$STAGE"

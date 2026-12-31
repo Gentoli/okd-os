@@ -31,5 +31,5 @@ if [[ $commit == "$parent" && $FORCE != true && $BUILD_MODE == release ]]; then
     fi
 fi
 git push --atomic --force-with-lease="$branch:$parent" origin "$commit:$branch" "$commit:refs/tags/$tag"
-gh workflow run build.yml --ref "$tag"
+gh workflow run build.yaml --ref "$tag"
 echo "Dispatched [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$commit)" >> "$GITHUB_STEP_SUMMARY"

@@ -5,14 +5,51 @@ project=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{os,packages,db}
-for file in c9s.repo packages-openshift.yaml build-node-image.sh; do
-    git show "origin/okd/os-4.22:$file" > "$tmp/os/$file"
+ref=okd/os-4.22
+git show-ref --verify --quiet "refs/heads/$ref" || ref="origin/$ref"
+for file in c9s.repo packages-openshift.yaml; do
+    git show "$ref:$file" > "$tmp/os/$file"
 done
-python3 scripts/os-policy.py "$tmp/os/build-node-image.sh"
 cd "$tmp"
 export PROVIDERS="ecr-credential-provider acr-credential-provider gcr-credential-provider crio-credential-provider"
 export STRATEGY=compose OKD_VERSION=4.22 REPO_VERSION=9.8
-names="cri-o cri-tools conmon-rs openshift-clients openshift-kubelet $PROVIDERS"
+# Exercise the provider archive layout and rpmbuild command with a prepatched spec.
+(
+    export COMPONENT=crio-credential-provider SPEC=crio-credential-provider.spec
+    export GITHUB_WORKSPACE="$tmp"
+    git init -q source
+    cd source
+    echo local > payload
+    cat > "$SPEC" <<'EOF'
+%global __os_install_post %{nil}
+%{!?version: %global version 0.1.2}
+%{!?release: %global release 1}
+Name: crio-credential-provider
+Provides: ose-crio-credential-provider
+Version: %{version}
+Release: %{release}%{?dist}
+Summary: Provider fixture
+License: MIT
+BuildArch: noarch
+Source0: %{name}.tar.gz
+%description
+Provider fixture
+%prep
+%setup -q
+%install
+install -Dm644 payload %{buildroot}/usr/share/okd-test/%{name}
+%files
+/usr/share/okd-test/%{name}
+EOF
+    git add payload "$SPEC"
+    git -c user.name=Test -c user.email=test@example.org commit -qm fixture
+    SOURCE_SHA=$(git rev-parse HEAD)
+    export SOURCE_SHA
+    bash "$project/scripts/provider.sh"
+    rpm -qp --provides ../rpmbuild/RPMS/noarch/*.rpm | grep -Fx ose-crio-credential-provider
+    cp ../rpmbuild/RPMS/noarch/*.rpm ../packages/
+)
+names="cri-o cri-tools conmon-rs openshift-clients openshift-kubelet ${PROVIDERS% crio-credential-provider}"
 build() {
     local pkg=$1
     cat > "$pkg.spec" <<EOF

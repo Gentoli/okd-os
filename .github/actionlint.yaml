@@ -1,0 +1,5 @@
+# actionlint 1.7.12 predates GitHub's Copilot CLI permission.
+paths:
+  ".github/workflows/{hydrate,target,sync-fork}.yaml":
+    ignore:
+      - '^unknown permission scope "copilot-requests"\.'

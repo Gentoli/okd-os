@@ -38,8 +38,9 @@ class Pipeline(unittest.TestCase):
         self.root = Path(temp.name)
         self.env = dict(GITHUB_REPOSITORY="Gentoli/okd-os", GITHUB_SHA=REV,
                         RENDER_DIR=str(self.root), VM=DIGEST, BASE=DIGEST, COSA=DIGEST,
-                        OS_SHA=FORK, CRI_O_SHA=FORK, CRI_TOOLS_SHA=FORK)
-        self.workflow = self.root / ".github/workflows/build.yml"
+                        OS_SHA=FORK, CRI_O_SHA=FORK, CRI_TOOLS_SHA=FORK,
+                        OC_SHA=FORK, CRIO_CREDENTIAL_PROVIDER_SHA=FORK)
+        self.workflow = self.root / ".github/workflows/build.yaml"
         self.workflow.parent.mkdir(parents=True)
 
     def fixture(self, name, script):
@@ -75,6 +76,41 @@ echo "$GITHUB_SHA" """)
         run("actionlint", self.workflow)
         return yaml.safe_load(self.workflow.read_text())["jobs"]
 
+    def check_recipes(self, jobs, version):
+        openshift = {
+            "kubernetes": ("kubernetes", "openshift.spec", "openshift-hack/build-rpms.sh"),
+            "oc": ("oc", "oc.spec", "make rpm-build"),
+            "ecr-credential-provider": ("cloud-provider-aws", "ecr-credential-provider.spec", "provider.sh"),
+            "acr-credential-provider": ("cloud-provider-azure", "acr-credential-provider.spec", "provider.sh"),
+            "gcr-credential-provider": ("cloud-provider-gcp", "gcr-credential-provider.spec", "provider.sh"),
+        }
+        if version == "4.22":
+            openshift["crio-credential-provider"] = (
+                "crio-credential-provider", "crio-credential-provider.spec", "provider.sh")
+        for name, (repo, spec, command) in openshift.items():
+            job = jobs["rpm-" + name]
+            self.assertEqual(job["env"]["SPEC"], spec)
+            source, = [s["with"] for s in job["steps"] if s.get("with", {}).get("path") == "source"]
+            maintained = name in {"oc", "crio-credential-provider"}
+            self.assertEqual(source["repository"], "gentoli/okd-os" if maintained else "openshift/" + repo)
+            self.assertEqual(source["ref"], FORK if maintained else REV)
+            self.assertEqual(source["ref"], job["env"]["SOURCE_SHA"])
+            if maintained:
+                self.assertEqual(job["env"]["SOURCE_BASE"], REV)
+            commands = "\n".join(s.get("run", "") for s in job["steps"])
+            self.assertIn("dnf builddep -y source/" + spec, commands)
+            self.assertIn(command, commands)
+            self.assertEqual("goversioninfo" in commands, name == "oc")
+            self.assertNotIn(" apply ", commands)
+            for step in job["steps"]:
+                if "run" in step:
+                    run("bash", "-n", "-c", step["run"])
+        self.assertEqual(jobs["rpm-oc"]["env"]["RPM_VERSION"], version + ".0")
+        for name in ("cri-o", "cri-tools", "conmon-rs"):
+            job = jobs["rpm-" + name]
+            self.assertEqual(job["env"]["SPEC"], f"SPECS/{name}.spec")
+            self.assertIn("bash scripts/sig.sh", [step.get("run") for step in job["steps"]])
+
     def test_target_graphs(self):
         for target, count in [("4.22-c9s", 9), ("4.20-c9s", 8), ("4.22-c10s", 0)]:
             with self.subTest(target=target):
@@ -85,6 +121,10 @@ echo "$GITHUB_SHA" """)
                 self.assertEqual(set(jobs["promote"]["needs"]), {"node", "toolkit", "kola", "match"})
                 self.assertEqual(jobs["kola"]["needs"], ["node"])
                 if count:
+                    version = target.split("-")[0]
+                    self.check_recipes(jobs, version)
+                    self.assertEqual(outputs["oc"], f"https://github.com/openshift/oc.git release-{version} {REV} rpms/oc-{version}")
+                    self.assertEqual("crio-credential-provider" in outputs, count == 9)
                     self.assertIn("os", outputs)
                     self.assertEqual(set(jobs["repository"]["needs"]), rpm)
                     self.assertEqual(jobs["install"]["needs"], ["repository"])
@@ -98,9 +138,12 @@ echo "$GITHUB_SHA" """)
                         first = self.workflow.read_bytes()
                         self.render(target)
                         self.assertEqual(first, self.workflow.read_bytes())
-                        run("kotlinr", "pipeline/build.main.kts", target, env=dict(self.env, OS_SHA=""), fail=True)
+                        for key in ("OS_SHA", "OC_SHA", "CRIO_CREDENTIAL_PROVIDER_SHA"):
+                            run("kotlinr", "pipeline/build.main.kts", target, env={**self.env, key: ""}, fail=True)
                 else:
                     self.assertNotIn("os", outputs)
+                    self.assertNotIn("oc", outputs)
+                    self.assertNotIn("crio-credential-provider", outputs)
                     self.assertNotIn("cri-o", outputs)
                     self.assertNotIn("compose", jobs)
                     self.assertNotIn("repository", jobs)
@@ -118,23 +161,34 @@ echo "$GITHUB_SHA" """)
         self.assertEqual(jobs["kola"]["env"]["NODE"], self.env["TEST_NODE"])
 
     def test_manual_rpm(self):
-        self.resolve("4.22-c10s", mode="rpms")
+        outputs = self.resolve("4.22-c10s", mode="rpms")
+        self.assertIn("rpms/oc-4.22", outputs["oc"])
+        self.assertIn("rpms/crio-credential-provider-4.22", outputs["crio-credential-provider"])
         jobs = self.render("4.22-c10s")
+        self.check_recipes(jobs, "4.22")
         self.assertIn("install", jobs)
         self.assertNotIn("promote", jobs)
 
+    def fork_ref(self, name):
+        return name if run("git", "branch", "--list", name) else f"origin/{name}"
+
+    def test_rpm_forks(self):
+        for version in ("4.20", "4.22"):
+            ref = self.fork_ref(f"rpms/oc-{version}")
+            self.assertNotIn("BuildRequires:  goversioninfo", run("git", "show", f"{ref}:oc.spec"))
+        ref = self.fork_ref("rpms/crio-credential-provider-4.22")
+        self.assertIn("Provides: ose-crio-credential-provider",
+                      run("git", "show", f"{ref}:crio-credential-provider.spec"))
+
     def test_os_and_repository_policy(self):
         for version in ("4.20", "4.22"):
-            ref = f"origin/okd/os-{version}"
+            ref = self.fork_ref(f"okd/os-{version}")
             for name in ("packages-openshift.yaml", "c9s.repo", "build-node-image.sh"):
                 data = run("git", "show", f"{ref}:{name}")
                 (self.root / name).write_text(data + "\n")
             script = self.root / "build-node-image.sh"
-            run("python3", "scripts/os-policy.py", script)
-            first = script.read_text()
-            self.assertNotIn("includepkgs", first)
-            run("python3", "scripts/os-policy.py", script)
-            self.assertEqual(script.read_text(), first)
+            self.assertNotIn("includepkgs", script.read_text())
+            self.assertIn("test -s /etc/yum.repos.d/secret.repo", script.read_text())
             run("bash", "-n", script)
             cfg = repository.policy(repository.SIG, self.root)
             local = "okd-rpm-build"
@@ -144,7 +198,7 @@ echo "$GITHUB_SHA" """)
                 field = "includepkgs" if section == local else "excludepkgs"
                 self.assertEqual(set(cfg[section][field].split(",")), repository.SIG)
 
-    def test_fork_rebase(self):
+    def test_fork_maintenance(self):
         repo = self.root / "repo"
         repo.mkdir()
 
@@ -160,27 +214,66 @@ echo "$GITHUB_SHA" """)
         git("init", "-q", "-b", "main")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.org")
-        commit("upstream", "input")
+        url = "https://github.com/coreos/rhel-coreos-config.git"
+        env = dict(self.env, FORK_URL=str(repo), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                   PATH=f"{self.root}:{os.environ['PATH']}", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0=f"url.{repo}.insteadOf", GIT_CONFIG_VALUE_0=url,
+                   GIT_ALLOW_PROTOCOL="file")
+        self.fixture("copilot", r"""
+[[ $1 == -p && $2 == *"CentOS Stream CoreOS base"* && $2 == *"PATCH/"* ]]
+case "$SCENARIO" in
+    broken) echo 'COMMIT_OIDS: NONE'; exit ;;
+    missing) echo "COMMIT_OIDS: $(git rev-parse HEAD)"; exit ;;
+    unexpected) echo "bad" > workflow; git add workflow; git commit -qm bad ;;
+    *) git cherry-pick previous || {
+        [[ $SCENARIO == conflict ]]
+        echo resolved > manifest-el9-shared.yaml
+        git add manifest-el9-shared.yaml
+        git cherry-pick --continue
+    } ;;
+esac
+echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
+""")
+
+        def phase(folder, name, fail=False, **extra):
+            out = self.root / "output"
+            out.write_text("")
+            opts = dict(env, RUNNER_TEMP=str(folder), GITHUB_OUTPUT=str(out), **extra)
+            run("python3", "scripts/sync.py", name, env=opts, fail=fail)
+            return assignments(out.read_text())
+
+        def maintain(scenario, base):
+            env.update(SCENARIO=scenario, REQUEST=f"{url} main {base} coreos/c9s")
+            agent = self.root / scenario
+            signer = self.root / (scenario + "-verify")
+            plan = phase(agent, "prepare")
+            self.assertEqual(plan["update"], "false" if scenario == "current" else "true")
+            if scenario != "current":
+                phase(agent, "agent", OLD=plan["old"], MARKER=plan["marker"], fail=scenario == "broken")
+                if scenario == "broken":
+                    return
+                shutil.copytree(agent / "proposal", signer / "proposal")
+                if scenario == "tampered":
+                    (signer / "proposal/commits").write_text(REV)
+            verified = phase(signer, "verify", EXPECTED_OLD=plan["old"],
+                             fail=scenario in ("unexpected", "tampered"))
+            if verified:
+                self.assertEqual(verified["old"], plan["old"])
+                return run("git", "show", verified["head"] + ":manifest-el9-shared.yaml", cwd=signer / "fork")
+
+        original = commit("upstream", "manifest-el9-shared.yaml")
+        self.assertEqual(maintain("missing", original), "upstream")
         git("switch", "-c", "coreos/c9s")
         commit("PATCH/main", "marker")
-        old = commit("local adjustment", "local")
+        old = commit("local adjustment", "manifest-el9-shared.yaml")
         git("switch", "main")
-        new = commit("upstream change", "input")
-        url = "https://github.com/coreos/rhel-coreos-config.git"
-        env = dict(self.env, REQUEST=f"{url} main {new} coreos/c9s", FORK_URL=str(repo),
-                   RUNNER_TEMP=str(self.root), GITHUB_WORKSPACE=str(ROOT), GITHUB_RUN_ID="1",
-                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(self.root / "outputs"),
-                   GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{repo}.insteadOf",
-                   GIT_CONFIG_VALUE_0=url, GIT_ALLOW_PROTOCOL="file")
-        run("bash", "scripts/sync.sh", env=env)
-        fork = self.root / "fork"
-        self.assertEqual(run("git", "rev-parse", "HEAD~2", cwd=fork), new)
-        self.assertEqual((fork / "local").read_text(), "local adjustment")
-        self.assertEqual(git("rev-parse", "coreos/c9s"), old)
-        conflict = commit("upstream also touched this", "local")
-        env["REQUEST"] = f"{url} main {conflict} coreos/c9s"
-        env["RUNNER_TEMP"] = str(self.root / "other")
-        run("bash", "scripts/sync.sh", env=env, fail=True)
+        self.assertEqual(maintain("current", original), "local adjustment")
+        new = commit("unrelated", "input")
+        self.assertEqual(maintain("clean", new), "local adjustment")
+        for scenario in ("unexpected", "broken", "tampered"):
+            maintain(scenario, new)
+        conflict = commit("conflicting upstream change", "manifest-el9-shared.yaml")
+        self.assertEqual(maintain("conflict", conflict), "resolved")
         self.assertEqual(git("rev-parse", "coreos/c9s"), old)
 
     def test_transaction_origin(self):
@@ -205,20 +298,24 @@ echo "$GITHUB_SHA" """)
     def test_rendered_history(self):
         # Use a throwaway Git directory to exercise orphan and fast-forward publication.
         run("git", "init", "-q", cwd=self.root)
-        for path in ["scripts", ".github/actions"]:
-            shutil.copytree(ROOT / path, self.root / path, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
         for path in ["Dockerfile", "Dockerfile.dtk"]:
             shutil.copyfile(ROOT / path, self.root / path)
         (self.root / "out").mkdir()
-        workflow = self.root / "out/build.yml"
+        workflow = self.root / "out/build.yaml"
         env = dict(self.env, TARGET="4.22-c9s")
         workflow.write_text("one")
         first = run("bash", "scripts/stage.sh", cwd=self.root, env=env)
+        files = run("git", "ls-tree", "-r", "--name-only", first, cwd=self.root).splitlines()
+        for name in ("provider.sh", "sig.sh"):
+            self.assertIn("scripts/" + name, files)
+        self.assertFalse(any(path.endswith(".patch") for path in files))
+        self.assertNotIn("scripts/dispatch.sh", files)
         self.assertEqual(first, run("bash", "scripts/stage.sh", first, cwd=self.root, env=env))
         workflow.write_text("two")
         second = run("bash", "scripts/stage.sh", first, cwd=self.root, env=env)
         self.assertEqual(run("git", "rev-parse", f"{second}^", cwd=self.root), first)
-        self.assertEqual(run("git", "show", f"{second}:.github/workflows/build.yml", cwd=self.root), "two")
+        self.assertEqual(run("git", "show", f"{second}:.github/workflows/build.yaml", cwd=self.root), "two")
 
         # Exercise the complete publish path against a local bare remote. Only
         # the GitHub API and the final workflow-dispatch request are simulated.
@@ -242,7 +339,7 @@ esac""")
         self.assertEqual(run("git", "rev-list", "--count", tip, cwd=remote), "2")
         self.assertEqual(run("git", "rev-parse", f"refs/tags/build/4.22-c9s/{tip}", cwd=remote), tip)
         self.assertEqual((self.root / "dispatches").read_text().splitlines()[-1],
-                         f"workflow run build.yml --ref build/4.22-c9s/{tip}")
+                         f"workflow run build.yaml --ref build/4.22-c9s/{tip}")
 
 
 if __name__ == "__main__":

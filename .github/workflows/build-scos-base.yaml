@@ -124,43 +124,17 @@ jobs:
               coreos-assembler build
             '
 
-      - name: Build SCOS QEMU image
-        id: qemu-image
+      - name: Build QEMU image and locate both COSA artifacts
+        id: artifacts
         run: |
           set -euo pipefail
-          build_dir="$GITHUB_WORKSPACE/os/base/c9s/build"
-          # shellcheck disable=SC2016
-          runuser -u builder -- /bin/bash -euo pipefail -c '
-            cd "$1"
-            coreos-assembler osbuild qemu
-          ' -- "$build_dir"
-
-          mapfile -t images < <(
-            find "$build_dir/builds" -type f \
-              -path "*/x86_64/scos-*-qemu.x86_64.qcow2" -print
-          )
-          if (( ${#images[@]} != 1 )); then
-            echo "Expected one x86_64 SCOS QEMU image," \
-              "found ${#images[@]}." >&2
-            exit 1
-          fi
-          echo "path=${images[0]}" >> "$GITHUB_OUTPUT"
-
-      - name: Locate SCOS OCI archive
-        id: oci-image
-        run: |
-          set -euo pipefail
-          build_dir="$GITHUB_WORKSPACE/os/base/c9s/build"
-          mapfile -t archives < <(
-            find "$build_dir/builds" -type f \
-              -path "*/x86_64/scos-*-ostree.x86_64.ociarchive" -print
-          )
-          if (( ${#archives[@]} != 1 )); then
-            echo "Expected one x86_64 SCOS OCI archive," \
-              "found ${#archives[@]}." >&2
-            exit 1
-          fi
-          echo "path=${archives[0]}" >> "$GITHUB_OUTPUT"
+          cd "$GITHUB_WORKSPACE/os/base/c9s/build"
+          runuser -u builder -- coreos-assembler osbuild qemu
+          for kind in qemu ostree; do
+            file=$(runuser -u builder -- coreos-assembler meta --image-path "$kind")
+            test -s "$file"
+            echo "$kind=$(realpath "$file")" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -172,7 +146,7 @@ jobs:
       - name: Publish SCOS VM image to GHCR
         env:
           STREAM: c9s
-          QEMU_IMAGE: ${{ steps.qemu-image.outputs.path }}
+          QEMU_IMAGE: ${{ steps.artifacts.outputs.qemu }}
         run: |
           set -euo pipefail
           image_ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scos-base"
@@ -199,7 +173,7 @@ jobs:
           image_ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scos-base"
           revision_label=org.opencontainers.image.revision
           skopeo copy \
-            "oci-archive:${{ steps.oci-image.outputs.path }}" \
+            "oci-archive:${{ steps.artifacts.outputs.ostree }}" \
             "containers-storage:localhost/scos-base-source:${STREAM}"
           config_source="https://github.com/$GITHUB_REPOSITORY"
           container_id=$(podman create \

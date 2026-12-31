@@ -36,7 +36,10 @@ jobs:
     outputs:
       strategy: ${{ steps.plan.outputs.strategy }}
       pins: ${{ steps.plan.outputs.pins }}
+      version: ${{ steps.plan.outputs.version }}
       os: ${{ steps.plan.outputs.os }}
+      oc: ${{ steps.plan.outputs.oc }}
+      provider: ${{ steps.plan.outputs.crio-credential-provider }}
       crio: ${{ steps.plan.outputs.cri-o }}
       tools: ${{ steps.plan.outputs.cri-tools }}
     steps:
@@ -64,16 +67,38 @@ jobs:
     if: needs.resolve.outputs.os != ''
     permissions:
       contents: write
-    uses: ./.github/workflows/sync-fork.yml
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
     with:
       lock: os-${{ inputs.target }}
       request: ${{ needs.resolve.outputs.os }}
+  sync-oc:
+    needs: resolve
+    if: needs.resolve.outputs.oc != ''
+    permissions:
+      contents: write
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
+    with:
+      lock: oc-${{ needs.resolve.outputs.version }}
+      request: ${{ needs.resolve.outputs.oc }}
+  sync-provider:
+    needs: resolve
+    if: needs.resolve.outputs.provider != ''
+    permissions:
+      contents: write
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
+    with:
+      lock: crio-credential-provider-${{ needs.resolve.outputs.version }}
+      request: ${{ needs.resolve.outputs.provider }}
   sync-crio:
     needs: resolve
     if: needs.resolve.outputs.crio != ''
     permissions:
       contents: write
-    uses: ./.github/workflows/sync-fork.yml
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
     with:
       lock: crio-${{ inputs.target }}
       request: ${{ needs.resolve.outputs.crio }}
@@ -82,13 +107,14 @@ jobs:
     if: needs.resolve.outputs.tools != ''
     permissions:
       contents: write
-    uses: ./.github/workflows/sync-fork.yml
+      copilot-requests: write
+    uses: ./.github/workflows/sync-fork.yaml
     with:
       lock: tools-${{ inputs.target }}
       request: ${{ needs.resolve.outputs.tools }}
 
   render:
-    needs: [resolve, sync-os, sync-crio, sync-tools]
+    needs: [resolve, sync-os, sync-oc, sync-provider, sync-crio, sync-tools]
     if: >-
       !cancelled() && needs.resolve.result == 'success' &&
       needs.resolve.outputs.strategy != 'skip' && !contains(needs.*.result, 'failure')
@@ -107,6 +133,8 @@ jobs:
           TARGET: ${{ inputs.target }}
           PINS: ${{ needs.resolve.outputs.pins }}
           OS_SHA: ${{ needs.sync-os.outputs.sha }}
+          OC_SHA: ${{ needs.sync-oc.outputs.sha }}
+          CRIO_CREDENTIAL_PROVIDER_SHA: ${{ needs.sync-provider.outputs.sha }}
           CRI_O_SHA: ${{ needs.sync-crio.outputs.sha }}
           CRI_TOOLS_SHA: ${{ needs.sync-tools.outputs.sha }}
           BASE: ${{ inputs.base }}
@@ -116,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: workflow-${{ inputs.target }}
-          path: out/.github/workflows/build.yml
+          path: out/.github/workflows/build.yaml
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -142,7 +170,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ vars.HYDRATION_APP_ID }}
+          app-id: ${{ vars.MAINTENANCE_APP_ID }}
           private-key: ${{ secrets.app-key }}
       - env:
           TARGET: ${{ inputs.target }}

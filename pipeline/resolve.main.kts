@@ -31,11 +31,18 @@ fun output(name: String, value: String) {
 }
 
 fun resolveSources() {
-    for ((name, repo) in target.components) {
-        pins[key(name)] = head("https://github.com/$repo.git", target.osBranch)!!
+    output("version", target.version)
+    for (rpm in target.components) {
+        val url = "https://github.com/${rpm.repository}.git"
+        val revision = head(url, target.osBranch)!!
+        if (rpm.fork == null) {
+            pins[key(rpm.name)] = revision
+        } else {
+            output(rpm.name, "$url ${target.osBranch} $revision ${rpm.fork}")
+            pins["${key(rpm.name)}_UPSTREAM"] = revision
+        }
     }
-    for (pkg in target.sig) {
-        val url = "https://gitlab.com/CentOS/cloud/rpms/$pkg.git"
+    for ((pkg, url) in target.sig) {
         val exact = if (pkg == "conmon-rs") {
             if (target.el == "10") "cloud10s-okd-${target.version}-el10s" else null
         } else "${target.stream}-sig-cloud-okd-${target.version}"
