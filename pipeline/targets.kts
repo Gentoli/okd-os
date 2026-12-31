@@ -1,3 +1,15 @@
+import java.net.URI
+
+val MIRROR_REPO = "Gentoli/okd-os-mirrors"
+val MIRROR_URL = "https://github.com/$MIRROR_REPO.git"
+
+fun mirrorRef(url: String, branch: String): String {
+    val path = URI(url).path.removePrefix("/").removeSuffix(".git")
+    return "upstream/$path/$branch"
+}
+
+fun expandBranch(pattern: String, version: String) = pattern.replace("{okd_version}", version)
+
 // Use the spec from the same release commit as the source it packages.
 enum class Builder(val artifacts: String) {
     KUBERNETES("source/_output/local/releases/rpms/*.rpm"),
@@ -9,13 +21,17 @@ enum class Builder(val artifacts: String) {
 data class Rpm(val name: String, val repository: String, val spec: String, val builder: Builder,
                val fork: String? = null)
 
-data class ForkRule(val target: String, val kind: String, val url: String, val branch: String,
+data class ForkRule(val target: String, val kind: String, val upstreamUrl: String, val upstreamBranch: String,
                     val paths: List<String>, val references: Map<String, String> = emptyMap()) {
+    val url = MIRROR_URL
+    val branch = mirrorRef(upstreamUrl, upstreamBranch)
     fun toJson(): String = buildString {
         append("{\"target\":").append(json(target))
         append(",\"kind\":").append(json(kind))
         append(",\"url\":").append(json(url))
         append(",\"branch\":").append(json(branch))
+        append(",\"upstreamUrl\":").append(json(upstreamUrl))
+        append(",\"upstreamBranch\":").append(json(upstreamBranch))
         append(",\"paths\":[").append(paths.joinToString(",") { json(it) }).append("]")
         append(",\"references\":{")
         append(references.entries.joinToString(",") { "${json(it.key)}:${json(it.value)}" })
@@ -27,7 +43,12 @@ data class SigSource(val project: String, val url: String,
                      val exact: Map<String, String>, val shared: Map<String, String> = emptyMap(),
                      val fallback: Map<String, String> = emptyMap())
 
+data class MirrorSource(val url: String, val branch: String, val optional: Boolean = false) {
+    val ref = mirrorRef(url, branch)
+}
+
 fun json(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+fun githubUrl(repository: String) = "https://github.com/$repository.git"
 fun osFork(version: String) = "okd/os-$version"
 fun ocFork(version: String) = "rpms/oc-$version"
 fun providerFork(version: String) = "rpms/crio-credential-provider-$version"
@@ -97,10 +118,33 @@ val forkRules: Map<String, ForkRule> = buildMap {
         for (source in sigSources.filter { it.fallback.containsKey("9") }) {
             add(ForkRule(sigFork(source.project, version), "sig-rpm", source.url,
                 "c10s-sig-cloud-okd-$version", listOf("SPECS/${source.project}.spec", "SOURCES/*"),
-                sigReferenceBranches))
+                sigReferenceBranches.mapValues { mirrorRef(source.url, it.value) }))
         }
     }
 }
+
+val mirrorSources: List<MirrorSource> = (
+    forkRules.values.map { MirrorSource(it.upstreamUrl, it.upstreamBranch) } +
+    targets.values.flatMap { target ->
+        target.components.filter { it.fork == null }
+            .map { MirrorSource(githubUrl(it.repository), target.osBranch) } +
+        sigSources.flatMap { source ->
+            listOfNotNull(
+                source.exact[target.el]?.let {
+                    MirrorSource(source.url, expandBranch(it, target.version), optional = true)
+                },
+                source.shared[target.el]?.let { MirrorSource(source.url, it) },
+                source.fallback[target.el]?.let {
+                    MirrorSource(source.url, expandBranch(it, target.version))
+                },
+            )
+        }
+    } +
+    sigSources.filter { it.fallback.containsKey("9") }.flatMap { source ->
+        sigReferenceBranches.values.map { MirrorSource(source.url, it, optional = true) }
+    }
+).groupBy { it.url to it.branch }
+    .map { (key, duplicates) -> MirrorSource(key.first, key.second, duplicates.all { it.optional }) }
 
 fun key(name: String) = name.replace('-', '_').uppercase()
 fun sha(value: String) = value.also { require(it.matches(Regex("[a-f0-9]{40}"))) { "Invalid git commit: $it" } }

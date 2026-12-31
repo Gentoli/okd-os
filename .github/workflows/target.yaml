@@ -22,9 +22,6 @@ on:
         type: string
       cosa:
         type: string
-    secrets:
-      app-key:
-        required: true
 
 permissions:
   contents: read
@@ -76,6 +73,7 @@ jobs:
       request: ${{ matrix.request }}
       rule: ${{ matrix.rule }}
       result: ${{ matrix.result }}
+    secrets: inherit
 
   render:
     needs: [resolve, sync]
@@ -148,7 +146,7 @@ jobs:
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.MAINTENANCE_APP_ID }}
-          private-key: ${{ secrets.app-key }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
       - env:
           TARGET: ${{ inputs.target }}
           BUILD_MODE: ${{ inputs.mode }}

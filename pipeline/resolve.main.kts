@@ -18,8 +18,6 @@ fun head(url: String, branch: String, optional: Boolean = false) =
 
 fun forkRule(target: String) = forkRules[target] ?: error("Unknown fork target: $target")
 
-fun expand(pattern: String?, version: String) = pattern?.replace("{okd_version}", version)
-
 val target = targets.getValue(args.single())
 val pins = linkedMapOf<String, String>()
 fun centosImage(): String {
@@ -76,31 +74,32 @@ fun resolveSources() {
     output("version", target.version)
     for (rpm in target.components) {
         val rule = rpm.fork?.let { forkRule(it) }
-        val url = rule?.url ?: "https://github.com/${rpm.repository}.git"
-        val branch = rule?.branch ?: target.osBranch
+        val url = rule?.url ?: MIRROR_URL
+        val branch = rule?.branch ?: mirrorRef(githubUrl(rpm.repository), target.osBranch)
         val revision = head(url, branch)!!
         if (rule == null) {
             pins[key(rpm.name)] = revision
         } else {
-            addSync(rpm.name, "$url $branch $revision ${rpm.fork}", rule)
+            addSync(rpm.name, "${rule.upstreamUrl} ${rule.upstreamBranch} $revision ${rpm.fork}", rule)
             pins["${key(rpm.name)}_UPSTREAM"] = revision
         }
     }
     for ((pkg, url) in target.sig) {
         val source = sigSourcesByName.getValue(pkg)
         require(source.url == url) { "Source URL mismatch for $pkg" }
-        val direct = expand(source.exact[target.el], target.version)
-            ?.let { head(url, it, optional = true) }
+        val exact = source.exact[target.el]?.let { expandBranch(it, target.version) }
+        val direct = exact?.let { head(MIRROR_URL, mirrorRef(source.url, it), optional = true) }
         val shared = source.shared[target.el]
-        val fallback = expand(source.fallback[target.el], target.version)
+        val fallback = source.fallback[target.el]?.let { expandBranch(it, target.version) }
         val revision = direct ?: if (shared != null) {
-            head(url, shared)!!
+            head(MIRROR_URL, mirrorRef(source.url, shared))!!
         } else {
             check(target.el == "9") { "No source for $pkg on ${target.key}" }
             val base = fallback ?: error("No fallback branch for $pkg on ${target.key}")
             val forkTarget = sigFork(pkg, target.version)
             val rule = forkRule(forkTarget)
-            val upstream = head(url, base)!!
+            require(rule.upstreamBranch == base) { "Fork branch mismatch for $pkg" }
+            val upstream = head(rule.url, rule.branch)!!
             addSync(pkg, "$url $base $upstream $forkTarget", rule)
             pins["${key(pkg)}_UPSTREAM"] = upstream
             continue
@@ -132,7 +131,7 @@ fun resolve() {
     }
     pins["CENTOS"] = centosImage()
     if (route == "compose") {
-        addSync("os", "${osRule.url} ${osRule.branch} $revision ${osRule.target}", osRule)
+        addSync("os", "${osRule.upstreamUrl} ${osRule.upstreamBranch} $revision ${osRule.target}", osRule)
         resolveSources()
     }
     val toolkit = facts["TOOLKIT"]

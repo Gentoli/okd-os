@@ -99,7 +99,7 @@ echo "$GITHUB_SHA" """)
             self.assertEqual(job["env"]["SPEC"], spec)
             source, = [s["with"] for s in job["steps"] if s.get("with", {}).get("path") == "source"]
             maintained = name in {"oc", "crio-credential-provider"}
-            self.assertEqual(source["repository"], "gentoli/okd-os" if maintained else "openshift/" + repo)
+            self.assertEqual(source["repository"], "gentoli/okd-os" if maintained else "gentoli/okd-os-mirrors")
             self.assertEqual(source["ref"], FORK if maintained else REV)
             self.assertEqual(source["ref"], job["env"]["SOURCE_SHA"])
             if maintained:
@@ -127,7 +127,8 @@ echo "$GITHUB_SHA" """)
                         rule = json.loads(outputs[f"{key}_rule"])
                         self.assertEqual(rule["kind"], "sig-rpm")
                         self.assertEqual(rule["references"], {
-                            "c9s": "c9s-sig-cloud-okd-4.20", "c10s": "c10s-sig-cloud-okd-4.20"})
+                            "c9s": f"upstream/CentOS/cloud/rpms/{package}/c9s-sig-cloud-okd-4.20",
+                            "c10s": f"upstream/CentOS/cloud/rpms/{package}/c10s-sig-cloud-okd-4.20"})
                         self.assertIn(f"SPECS/{package}.spec", rule["paths"])
                         self.assertEqual(outputs[f"{key}_lock"], f"{key}-4.22-c9s")
                         self.assertEqual(outputs[f"{key}_result"], f"4.22-c9s-{key}")
@@ -168,6 +169,16 @@ echo "$GITHUB_SHA" """)
         self.assertEqual(self.resolve("4.22-c10s", stream="c9s")["strategy"], "skip")
         self.resolve("4.22-c9s", stream="error", fail=True)
 
+    def test_mirror_plan(self):
+        lines = run("kotlinr", "pipeline/mirrors.main.kts", "--list").splitlines()
+        sources = {(line.split("\t")[2], line.split("\t")[3]) for line in lines}
+        self.assertIn(("upstream/openshift/os/release-4.22", "required"), sources)
+        self.assertIn(("upstream/openshift/oc/release-4.20", "required"), sources)
+        self.assertIn(("upstream/CentOS/cloud/rpms/cri-o/c10s-sig-cloud-okd-4.22", "required"), sources)
+        self.assertIn(("upstream/CentOS/cloud/rpms/cri-o/c9s-sig-cloud-okd-4.22", "optional"), sources)
+        self.assertIn(("upstream/openshift/kubernetes/release-4.20", "required"), sources)
+        self.assertIn(("upstream/CentOS/cloud/rpms/conmon-rs/c10s-sig-cloud", "required"), sources)
+
     def test_manual_kola(self):
         self.env["TEST_NODE"] = "ghcr.io/gentoli/stream-coreos@sha256:" + "e" * 64
         outputs = self.resolve("4.22-c9s", mode="kola")
@@ -184,6 +195,9 @@ echo "$GITHUB_SHA" """)
         self.assertEqual(oc_rule["target"], "rpms/oc-4.22")
         self.assertEqual(oc_rule["kind"], "openshift-rpm")
         self.assertEqual(oc_rule["paths"], ["oc.spec"])
+        self.assertEqual(oc_rule["url"], "https://github.com/Gentoli/okd-os-mirrors.git")
+        self.assertEqual(oc_rule["branch"], "upstream/openshift/oc/release-4.22")
+        self.assertEqual(oc_rule["upstreamUrl"], "https://github.com/openshift/oc.git")
         self.assertEqual(outputs["oc_result"], "4.22-c10s-oc")
         provider_rule = json.loads(outputs["provider_rule"])
         self.assertEqual(provider_rule["paths"], ["crio-credential-provider.spec"])
@@ -232,15 +246,20 @@ echo "$GITHUB_SHA" """)
             (repo / file).write_text(name)
             git("add", file)
             git("commit", "-qm", name)
-            return git("rev-parse", "HEAD")
+            head = git("rev-parse", "HEAD")
+            if git("branch", "--show-current") == "main":
+                git("branch", "-f", "upstream/coreos/rhel-coreos-config/main", head)
+            return head
 
         git("init", "-q", "-b", "main")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.org")
         url = "https://github.com/coreos/rhel-coreos-config.git"
+        mirror = "https://github.com/Gentoli/okd-os-mirrors.git"
         env = dict(self.env, FORK_URL=str(repo), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                   PATH=f"{self.root}:{os.environ['PATH']}", GIT_CONFIG_COUNT="1",
+                   PATH=f"{self.root}:{os.environ['PATH']}", GIT_CONFIG_COUNT="2",
                    GIT_CONFIG_KEY_0=f"url.{repo}.insteadOf", GIT_CONFIG_VALUE_0=url,
+                   GIT_CONFIG_KEY_1=f"url.{repo}.insteadOf", GIT_CONFIG_VALUE_1=mirror,
                    GIT_ALLOW_PROTOCOL="file")
         self.fixture("copilot", r"""
 [[ $1 == -p && $2 == *"CentOS Stream CoreOS base"* && $2 == *"PATCH/"* ]]

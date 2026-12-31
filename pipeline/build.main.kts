@@ -83,7 +83,7 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
     val env = mutableMapOf("COMPONENT" to name, "SOURCE_SHA" to revision, "SPEC" to spec,
                            "GOTOOLCHAIN" to "auto")
     if (maintained) env["SOURCE_BASE"] = sha(pins.getValue("${id}_UPSTREAM"))
-    if (builder == Builder.SIG) env["SOURCE_URL"] = if (maintained) "https://github.com/$owner.git" else repo
+    if (builder == Builder.SIG) env["SOURCE_URL"] = if (maintained) "https://github.com/$owner.git" else MIRROR_URL
     if (builder == Builder.OC) {
         // Shallow checkouts have no release tags. Standalone RPM runs have no payload.
         val version = plan["RELEASE_TAG"]?.substringBefore('-') ?: "${target.version}.0"
@@ -98,7 +98,7 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
             run(command = "bash scripts/sig.sh")
         } else {
             uses(action = CustomAction("actions", "checkout", "v4", inputs = mapOf(
-                "repository" to (if (maintained) owner else repo), "ref" to revision,
+                "repository" to (if (maintained) owner else MIRROR_REPO.lowercase()), "ref" to revision,
                 "path" to "source", "persist-credentials" to "false")))
             run(command = "git config --global --add safe.directory \"\$GITHUB_WORKSPACE/source\"")
             val tools = if (builder == Builder.KUBERNETES) " createrepo_c" else ""
@@ -161,7 +161,7 @@ fun WorkflowBuilder.candidate(id: String, deps: List<Job<*>>, inputs: Map<String
 fun repoSlug(url: String): String {
     val prefix = "https://github.com/"
     require(url.startsWith(prefix) && url.endsWith(".git")) { "Expected GitHub repository URL: $url" }
-    return url.removePrefix(prefix).removeSuffix(".git")
+    return url.removePrefix(prefix).removeSuffix(".git").lowercase()
 }
 
 fun WorkflowBuilder.kola(nodeRef: String, deps: List<Job<*>>) =

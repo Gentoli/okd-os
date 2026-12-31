@@ -19,8 +19,10 @@ KINDS = {"coreos", "os", "openshift-rpm", "sig-rpm"}
 COREOS = {
     "target": "coreos/c9s",
     "kind": "coreos",
-    "url": "https://github.com/coreos/rhel-coreos-config.git",
-    "branch": "main",
+    "url": "https://github.com/Gentoli/okd-os-mirrors.git",
+    "branch": "upstream/coreos/rhel-coreos-config/main",
+    "upstreamUrl": "https://github.com/coreos/rhel-coreos-config.git",
+    "upstreamBranch": "main",
     "paths": ["manifest-el9-shared.yaml", "manifest-c9s.yaml", "c9s.repo", "build-args-c9s.conf"],
     "references": {},
 }
@@ -44,7 +46,9 @@ def recipe():
         rule = COREOS
     require(isinstance(rule, dict) and rule.get("target") == TARGET, "Unexpected fork target")
     require(rule.get("kind") in KINDS, "Invalid fork kind")
-    require((rule.get("url"), rule.get("branch")) == (URL, BRANCH), "Unexpected upstream for fork")
+    require((rule.get("upstreamUrl"), rule.get("upstreamBranch")) == (URL, BRANCH),
+            "Unexpected upstream for fork")
+    require(isinstance(rule.get("url"), str) and isinstance(rule.get("branch"), str), "Invalid mirror")
     require(isinstance(rule.get("paths"), list) and all(isinstance(p, str) for p in rule["paths"]),
             "Invalid fork paths")
     require(isinstance(rule.get("references", {}), dict)
@@ -69,7 +73,7 @@ def prepare(verify):
     WORK.mkdir(parents=True)
     git("init", "-q")
     git("remote", "add", "origin", os.environ["FORK_URL"])
-    git("fetch", "--no-tags", URL, f"refs/heads/{BRANCH}:refs/heads/upstream")
+    git("fetch", "--no-tags", RULE["url"], f"refs/heads/{RULE['branch']}:refs/heads/upstream")
     require(git("rev-parse", "upstream") == BASE, "Upstream moved. Hydrate again.")
     old = git("ls-remote", "--heads", "origin", f"refs/heads/{TARGET}").partition("\t")[0]
     if verify:
@@ -99,8 +103,8 @@ def prepare(verify):
         if kind == "sig-rpm":
             for stream, branch in RULE.get("references", {}).items():
                 ref = f"refs/heads/{branch}"
-                if git("ls-remote", "--heads", URL, ref):
-                    git("fetch", "--no-tags", URL, f"{ref}:refs/heads/reference-{stream}")
+                if git("ls-remote", "--heads", RULE["url"], ref):
+                    git("fetch", "--no-tags", RULE["url"], f"{ref}:refs/heads/reference-{stream}")
         git("config", "user.name", "OKD source maintenance")
         git("config", "user.email", "okd-os@users.noreply.github.com")
         git("switch", "-q", "-c", "candidate", BASE)

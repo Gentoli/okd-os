@@ -57,7 +57,7 @@ jobs:
       - name: Review upstream and maintain the patch stack
         if: steps.prepare.outputs.update == 'true'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
           OLD: ${{ steps.prepare.outputs.old }}
           MARKER: ${{ steps.prepare.outputs.marker }}
         run: python3 scripts/sync.py agent
@@ -81,6 +81,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.MAINTENANCE_APP_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
       - uses: actions/download-artifact@v4
         if: needs.maintain.outputs.update == 'true'
         with:
@@ -96,7 +101,7 @@ jobs:
         if: steps.verify.outputs.update == 'true'
         working-directory: ${{ steps.verify.outputs.work }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           BASE: ${{ steps.verify.outputs.base }}
           STAGE: ${{ steps.verify.outputs.stage }}
         run: |
@@ -110,11 +115,11 @@ jobs:
           repository: ${{ github.repository }}
           branch: ${{ steps.verify.outputs.stage }}
           revision: ${{ steps.verify.outputs.base }}..${{ steps.verify.outputs.head }}
-          github-token: ${{ github.token }}
+          github-token: ${{ steps.app.outputs.token }}
       - id: publish
         working-directory: ${{ steps.verify.outputs.work }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           OLD: ${{ steps.verify.outputs.old }}
           HEAD_SHA: ${{ steps.verify.outputs.head }}
           TARGET: ${{ steps.verify.outputs.target }}
@@ -153,6 +158,6 @@ jobs:
       - name: Remove staging ref
         if: always() && steps.stage.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           STAGE: ${{ steps.verify.outputs.stage }}
         run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$STAGE"
