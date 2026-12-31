@@ -1,0 +1,201 @@
+name: Build and Publish SCOS Base
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-scos-base.yml
+      - os/base/**
+  workflow_dispatch:
+    inputs:
+      config_ref:
+        description: Branch, tag, or commit of coreos/rhel-coreos-config
+        required: true
+        default: HEAD
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-scos-base-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    name: Build ${{ matrix.stream }} base
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stream: [c9s]
+    container:
+      image: quay.io/coreos-assembler/coreos-assembler:latest
+      options: >-
+        --user 0
+        --privileged
+        --device /dev/kvm
+        --device /dev/fuse
+        --tmpfs /tmp
+      volumes:
+        - /var/tmp:/var/tmp
+    steps:
+      - name: Prepare COSA container
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::COSA requires /dev/kvm for this build."
+            exit 1
+          fi
+
+          dnf install -y nodejs docker-cli podman
+
+          kvm_gid=$(stat -c '%g' /dev/kvm)
+          if kvm_group=$(getent group "$kvm_gid"); then
+            kvm_group=${kvm_group%%:*}
+          else
+            kvm_group="runner-kvm-${kvm_gid}"
+            groupadd --gid "$kvm_gid" "$kvm_group"
+          fi
+          usermod --append --groups "$kvm_group" builder
+
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout CoreOS config
+        uses: actions/checkout@v4
+        with:
+          repository: coreos/rhel-coreos-config
+          ref: ${{ inputs.config_ref != 'HEAD' && inputs.config_ref || '' }}
+          path: os/base/${{ matrix.stream }}/source
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Apply local SCOS patches
+        env:
+          STREAM: ${{ matrix.stream }}
+        run: |
+          set -euo pipefail
+          config_path="$GITHUB_WORKSPACE/os/base/${STREAM}/source"
+          patch_dir="$GITHUB_WORKSPACE/os/base/${STREAM}/patches"
+          shopt -s nullglob
+          patches=("$patch_dir"/*.patch)
+          for patch in "${patches[@]}"; do
+            echo "Applying ${patch##*/}"
+            git -C "$config_path" apply "$patch"
+          done
+          git -C "$config_path" diff --check
+          config_revision=$(git -C "$config_path" rev-parse HEAD)
+          echo "COREOS_CONFIG_REVISION=$config_revision" >> "$GITHUB_ENV"
+
+      - name: Build SCOS base image
+        run: |
+          set -euo pipefail
+          build_dir="$GITHUB_WORKSPACE/os/base/${{ matrix.stream }}/build"
+          mkdir -p "$build_dir"
+          chown builder:builder "$build_dir"
+          runuser -u builder -- env GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            COREOS_CONFIG_PATH="os/base/${{ matrix.stream }}/source" \
+            COREOS_STREAM="${{ matrix.stream }}" \
+            /bin/bash -euo pipefail -c '
+              cd "$GITHUB_WORKSPACE/os/base/$COREOS_STREAM/build"
+              coreos-assembler init --variant "$COREOS_STREAM" \
+                "$GITHUB_WORKSPACE/$COREOS_CONFIG_PATH"
+              coreos-assembler build
+            '
+
+      - name: Build SCOS QEMU image
+        id: qemu-image
+        run: |
+          set -euo pipefail
+          build_dir="$GITHUB_WORKSPACE/os/base/${{ matrix.stream }}/build"
+          runuser -u builder -- /bin/bash -euo pipefail -c '
+            cd "$1"
+            coreos-assembler osbuild qemu
+          ' -- "$build_dir"
+
+          mapfile -t images < <(
+            find "$build_dir/builds" -type f \
+              -path "*/x86_64/scos-*-qemu.x86_64.qcow2" -print
+          )
+          if (( ${#images[@]} != 1 )); then
+            echo "Expected one x86_64 SCOS QEMU image," \
+              "found ${#images[@]}." >&2
+            exit 1
+          fi
+          echo "path=${images[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Locate SCOS OCI archive
+        id: oci-image
+        run: |
+          set -euo pipefail
+          build_dir="$GITHUB_WORKSPACE/os/base/${{ matrix.stream }}/build"
+          mapfile -t archives < <(
+            find "$build_dir/builds" -type f \
+              -path "*/x86_64/scos-*-ostree.x86_64.ociarchive" -print
+          )
+          if (( ${#archives[@]} != 1 )); then
+            echo "Expected one x86_64 SCOS OCI archive," \
+              "found ${#archives[@]}." >&2
+            exit 1
+          fi
+          echo "path=${archives[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish SCOS VM image to GHCR
+        env:
+          STREAM: ${{ matrix.stream }}
+          QEMU_IMAGE: ${{ steps.qemu-image.outputs.path }}
+        run: |
+          set -euo pipefail
+          image_ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scos-base"
+          qemu_dir="$RUNNER_TEMP/scos-qemu"
+          mkdir -p "$qemu_dir"
+          cp "$QEMU_IMAGE" "$qemu_dir/scos-qemu.qcow2"
+          cat > "$RUNNER_TEMP/QEMU.Containerfile" <<'EOF'
+          FROM scratch
+          COPY scos-qemu.qcow2 /scos-qemu.qcow2
+          CMD ["/scos-qemu.qcow2"]
+          EOF
+          qemu_tag="${STREAM}-vm"
+          podman build \
+            --file "$RUNNER_TEMP/QEMU.Containerfile" \
+            --tag "${image_ref}:${qemu_tag}" \
+            "$qemu_dir"
+          podman push "${image_ref}:${qemu_tag}"
+
+      - name: Publish SCOS base image
+        env:
+          STREAM: ${{ matrix.stream }}
+        run: |
+          set -euo pipefail
+          image_ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scos-base"
+          revision_label=org.opencontainers.image.revision
+          skopeo copy \
+            "oci-archive:${{ steps.oci-image.outputs.path }}" \
+            "containers-storage:localhost/scos-base-source:${STREAM}"
+          config_source=https://github.com/coreos/rhel-coreos-config
+          container_id=$(podman create \
+            "localhost/scos-base-source:${STREAM}")
+          trap 'podman rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          podman commit \
+            --change "LABEL org.opencontainers.image.source=${config_source}" \
+            --change "LABEL org.opencontainers.image.version=${STREAM}" \
+            --change "LABEL ${revision_label}=${COREOS_CONFIG_REVISION}" \
+            --change "LABEL io.okd.source.workflow.revision=${GITHUB_SHA}" \
+            "$container_id" "${image_ref}:${STREAM}"
+          podman rm "$container_id"
+          trap - EXIT
+          podman push --format oci \
+            "${image_ref}:${STREAM}" \
+            "docker://${image_ref}:${STREAM}"
