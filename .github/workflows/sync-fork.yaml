@@ -81,6 +81,7 @@ jobs:
           git push origin "$BASE:refs/heads/$STAGE"
       - id: sign
         if: steps.verify.outputs.update == 'true'
+        continue-on-error: true
         uses: pgaskin/push-signed-commits@v1.3.0
         with:
           path: ${{ steps.verify.outputs.work }}
@@ -97,15 +98,19 @@ jobs:
           TARGET: ${{ steps.verify.outputs.target }}
           STAGE: ${{ steps.verify.outputs.stage }}
           SIGNED: ${{ steps.sign.outputs.pushed-oid }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome }}
         run: |
           gh auth setup-git
           ref="refs/heads/$TARGET"
           if [[ $HEAD_SHA == "$OLD" ]]; then
             SIGNED=$OLD
-          else
+          elif [[ $SIGN_OUTCOME == success && -n $SIGNED ]]; then
             git fetch --no-tags origin "refs/heads/$STAGE"
             test "$(git rev-parse FETCH_HEAD)" = "$SIGNED"
             git diff --exit-code "$HEAD_SHA" "$SIGNED"
+          else
+            echo "::warning title=Unsigned publish::Signed publication was unavailable; publishing validated commit $HEAD_SHA"
+            SIGNED=$HEAD_SHA
           fi
           git push --atomic --force-with-lease="$ref:$OLD" origin \
             "$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED"

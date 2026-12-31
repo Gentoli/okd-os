@@ -28,6 +28,9 @@ concurrency:
   group: scos-c9s
   cancel-in-progress: false
 
+env:
+  BUILT_AT_LABEL: pw.dos.okd.buitl-at
+
 jobs:
   inspect:
     runs-on: ubuntu-latest
@@ -53,7 +56,21 @@ jobs:
           base=$(skopeo inspect --no-tags "docker://$repo:c9s") || exit 0
           vm=$(skopeo inspect --no-tags "docker://$repo:c9s-vm") || exit 0
           pair=$(jq -r '.Labels["io.okd.pair"]' <<<"$base")
-          if [[ $pair == "$key"-* && $pair == "$(jq -r '.Labels["io.okd.pair"]' <<<"$vm")" ]]; then
+          built_ok=true
+          now=$(date -u +%s)
+          max_age=$((7 * 24 * 60 * 60))
+          for image in "$base" "$vm"; do
+            built_at=$(jq -r --arg label "$BUILT_AT_LABEL" '.Labels[$label] // empty' <<<"$image")
+            if [[ -z $built_at ]] || ! built_epoch=$(date -u -d "$built_at" +%s 2>/dev/null); then
+              built_ok=false
+              break
+            fi
+            if (( built_epoch > now || now - built_epoch > max_age )); then
+              built_ok=false
+              break
+            fi
+          done
+          if [[ $pair == "$key"-* && $pair == "$(jq -r '.Labels["io.okd.pair"]' <<<"$vm")" && $built_ok == true ]]; then
             echo "base=$repo@$(jq -er .Digest <<<"$base")" >> "$GITHUB_OUTPUT"
             echo "vm=$repo@$(jq -er .Digest <<<"$vm")" >> "$GITHUB_OUTPUT"
           fi
@@ -106,6 +123,9 @@ jobs:
           path: os/base/c9s/source
           submodules: recursive
           persist-credentials: false
+
+      - name: Record build timestamp
+        run: echo "BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Build SCOS base image
         run: |
@@ -160,6 +180,7 @@ jobs:
           EOF
           qemu_tag="${STREAM}-vm"
           podman build --label "io.okd.pair=$PAIR" \
+            --label "${BUILT_AT_LABEL}=${BUILT_AT}" \
             --file "$RUNNER_TEMP/QEMU.Containerfile" \
             --tag "${image_ref}:${qemu_tag}" \
             "$qemu_dir"
@@ -180,6 +201,7 @@ jobs:
             "localhost/scos-base-source:${STREAM}")
           trap 'podman rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
           podman commit --change "LABEL io.okd.pair=$PAIR" \
+            --change "LABEL ${BUILT_AT_LABEL}=${BUILT_AT}" \
             --change "LABEL org.opencontainers.image.source=${config_source}" \
             --change "LABEL org.opencontainers.image.version=${STREAM}" \
             --change "LABEL ${revision_label}=${COREOS_CONFIG_REVISION}" \

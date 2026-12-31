@@ -38,9 +38,10 @@ flowchart TD
 
 The base workflow checks the signed config, base recipe and COSA digest.
 It reuses a matching pair only when both GHCR images carry the same build
-identifier. Otherwise it builds both from the synchronized config with COSA.
-The base and VM are shared prerequisites. Target-specific failures are isolated
-by `fail-fast: false`.
+identifier and their `pw.dos.okd.buitl-at` label is no older than seven days.
+Otherwise it builds both from the synchronized config with COSA. The base and
+VM are shared prerequisites. Target-specific failures are isolated by
+`fail-fast: false`.
 
 ## Branches and ownership
 
@@ -83,7 +84,7 @@ flowchart TD
         Bundle --> Verify[Re-fetch and validate stack]
         Verify --> App[Mint app token]
         App --> Sign[Sign on staging branch]
-        Sign --> Publish[Check signed tree and publish with lease]
+        Sign --> Publish[Check signed tree or fall back unsigned, publish with lease]
         Publish --> Pin[Retain source tag and return SHA]
         Reuse --> Pin
     end
@@ -103,9 +104,11 @@ The first commit above upstream has subject `PATCH/<upstream-branch>`.
 refresh it writes the fork name, upstream URL and branch to `.okd-fork` in the
 marker commit. Keep adjustments in later, separate commits. The publisher
 checks the parent chain, identity, allowed paths and relevant package or OS
-requirements. It rejects stale inputs and mismatched signed trees. The
-renderer records the upstream revision in `SOURCE_BASE` for maintained RPMs
-and requires the exact fork SHA. Build jobs consume that commit unchanged.
+requirements. It rejects stale inputs and mismatched signed trees. Signing is
+best effort: if the signing action cannot push the stack, the validated
+candidate is published unsigned with a warning. The renderer records the
+upstream revision in `SOURCE_BASE` for maintained RPMs and requires the exact
+fork SHA. Build jobs consume that commit unchanged.
 
 ## RPM sources and builders
 
