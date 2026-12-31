@@ -1,0 +1,64 @@
+"""One artifact and one DNF policy for install tests and OS composition."""
+import configparser
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+QUERY = "%{NAME} %{EPOCHNUM} %{VERSION} %{RELEASE} %{ARCH} %{SHA1HEADER} %{PAYLOADDIGEST}\\n"
+SIG = {"cri-o", "cri-tools", "conmon-rs"}
+
+
+def policy(names, source):
+    local = "okd-rpm-build"
+    manifest = (source / "packages-openshift.yaml").read_text()
+    # Limit the sources to the actual CentOS 9 treefile stanza.
+    stanza = manifest.split('if: osversion == "centos-9"', 1)[1].split("  - if:", 1)[0]
+    ids = re.findall(r"^        - ([\w.-]+)\s*$", stanza, re.M)
+    if set(ids) != {local, "c9s-baseos", "c9s-appstream", "c9s-sig-nfv"}:
+        raise ValueError(f"Review unexpected CentOS 9 repositories: {ids}")
+    upstream = configparser.ConfigParser(interpolation=None)
+    upstream.read(source / "c9s.repo")
+    config = configparser.ConfigParser(interpolation=None)
+    packages = ",".join(sorted(names))
+    for repo in ids:
+        if repo != local:
+            config[repo] = dict(upstream[repo], enabled="1", excludepkgs=packages)
+    config[local] = dict(name="OKD build artifacts", enabled="1", gpgcheck="0",
+                         baseurl="file:///run/okd-rpms", includepkgs=packages)
+    return config
+
+
+def assemble():
+    repo = Path("repo")
+    repo.mkdir()
+    required = SIG | {"openshift-clients", "openshift-kubelet"} | set(os.environ["PROVIDERS"].split())
+    inventory = {}
+    for path in sorted(Path("packages").rglob("*.rpm")):
+        line = subprocess.check_output(["rpm", "-qp", "--qf", QUERY, path], text=True).strip()
+        name, _, _, _, arch, header, payload = line.split()
+        if arch not in {"x86_64", "noarch"} or "-debuginfo" in name or "-debugsource" in name:
+            continue
+        if not re.fullmatch(r"[\w+.-]+", name) or name in inventory or "(none)" in (header, payload):
+            raise ValueError(f"Invalid or ambiguous RPM: {line}")
+        inventory[name] = line
+        shutil.copyfile(path, repo / f"{name}.rpm")
+    if required - inventory.keys():
+        raise ValueError(f"Missing local packages: {required - inventory.keys()}")
+    (repo / "expected").write_text("".join(inventory[name] + "\n" for name in sorted(required)))
+    (repo / "query").write_text(QUERY)
+    if os.environ["STRATEGY"] == "compose":
+        config = policy(inventory.keys(), Path("os"))
+        with (repo / "okd.repo").open("w") as f:
+            config.write(f, space_around_delimiters=False)
+    else:
+        (repo / "okd.repo").write_text("[okd-local]\nname=OKD\nbaseurl=file:///run/okd-rpms\ngpgcheck=0\n")
+    subprocess.run(["createrepo_c", "."], cwd=repo, check=True)
+    with (repo / "checksums").open("wb") as sums:
+        files = [str(p.relative_to(repo)) for p in sorted(repo.rglob("*")) if p.is_file() and p.name != "checksums"]
+        subprocess.run(["sha256sum", "--", *files], cwd=repo, stdout=sums, check=True)
+
+
+if __name__ == "__main__":
+    assemble()
