@@ -142,4 +142,4 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           STAGE: ${{ steps.verify.outputs.stage }}
-        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$STAGE"
+        run: gh api -X DELETE "repos/$FORK_REPOSITORY/git/refs/heads/$STAGE"
