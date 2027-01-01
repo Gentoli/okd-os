@@ -17,7 +17,7 @@ fi
 usermod --append --groups "$kvm_group" builder
 
 printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-export KOLA_STREAM=$TARGET
+export KOLA_STREAM=$STREAM
 OKD_IMAGE_REF=$NODE
 UPSTREAM_IMAGE_REF=${UPSTREAM:-}
 mkdir -p "$RUNNER_TEMP/okd-image" "$RUNNER_TEMP/upstream-image"
@@ -102,8 +102,12 @@ for image in \
         --append-ignition "$RUNNER_TEMP/disable-zincati.ign" \
         --exttest "$GITHUB_WORKSPACE/openshift-os"
     '; then
-    echo "::error::Kola tests failed for the $label image."
-    test_status=1
+    if [[ $label == okd ]]; then
+      echo "::error::Kola tests failed for the $label image."
+      test_status=1
+    else
+      echo "::warning::Kola tests failed for the upstream comparison image."
+    fi
   fi
 done
 exit "$test_status"
