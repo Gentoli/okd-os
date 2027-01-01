@@ -14,7 +14,7 @@ env:
   STREAM: 'c10s'
   EL: '10'
   REPO_VERSION: '10.0'
-  MAIN_SHA: '1597aa0100ca3512edec07dfc447c6749b8aca33'
+  MAIN_SHA: '9ce5ec19b80caef8f9a71bd556eb9893d0f4aeb4'
   STRATEGY: 'reuse'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01'
