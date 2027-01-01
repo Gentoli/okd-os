@@ -138,7 +138,7 @@ fun resolve() {
     if (!toolkit.isNullOrBlank() && (facts["DTK_STREAM"] == target.stream ||
         (route == "reuse" && facts["DTK_STREAM"].isNullOrBlank()))) pins["TOOLKIT"] = image(toolkit)
     if (route == "reuse" || !target.preserveKernel) {
-        pins["KERNEL"] = command("bash", "scripts/kernel.sh", pins.getValue("CENTOS"))!!
+        pins["KERNEL"] = command("just", "kernel", "latest", pins.getValue("CENTOS"))!!
     }
 }
 

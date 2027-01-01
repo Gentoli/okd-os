@@ -5,6 +5,7 @@ on:
     paths:
       - pipeline/**
       - scripts/**
+      - justfile
       - .github/prompts/**
       - .github/actions/**
       - .github/workflows/**

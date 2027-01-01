@@ -133,8 +133,9 @@ Rendered-branch model (no proposed-branch flow, no plan SHA):
 - One long-running `rendered/<key>` branch per target/mode is the active
   rendered state and the dispatch ref.
 - Hydration renders `build.yaml` and creates a linear child commit containing
-  the generated workflow plus the exact runtime `Dockerfile*`, `scripts/`, and
-  `out/` artifacts. The rendered commit SHA is the complete identity: all
+  the generated workflow plus the exact runtime `Dockerfile*`, `justfile`,
+  runtime `scripts/just/` modules, `scripts/` Python files, and `out/`
+  artifacts. The rendered commit SHA is the complete identity: all
   resolved input SHAs, digests, and plan values are already encoded in
   `build.yaml` and the commit tree.
 - Dispatch pushes the new commit to `rendered/<key>` with a plain
@@ -186,7 +187,7 @@ Safety rules for cleanup:
 1. **Mirror fork storage first**
    - Change `FORK_URL`, `sync-fork.yaml` staging/sign/publish target repository,
      maintained-fork build checkouts (`pipeline/build.main.kts`), and
-     `scripts/sig.sh` fork URL to `Gentoli/okd-os-mirrors`.
+     `scripts/just/sig.just` fork URL to `Gentoli/okd-os-mirrors`.
    - Publish `source/<target>/<sha>` tags to the mirror as part of the atomic
      fork push.
    - Migrate existing fork branches and source tags from `okd-os` to
@@ -194,10 +195,10 @@ Safety rules for cleanup:
 2. **Push-native rendered branches**
    - Generated `build.yaml`: trigger on `push` to `rendered/**`; add per-target
      concurrency.
-   - `scripts/dispatch.sh`: remove `build/**` tag creation and
+   - `scripts/just/dispatch.just`: remove `build/**` tag creation and
      `workflow_dispatch`; push `rendered/<key>` with plain fast-forward;
      handle same-tree retrigger as a new child commit.
-   - `scripts/promote.sh`: guard on `refs/heads/rendered/<target>` and keep the
+   - `scripts/just/promote.just`: guard on `refs/heads/rendered/<target>` and keep the
      `rendered/<target> HEAD == GITHUB_SHA` superseded check.
    - Remove `DISPATCH_TOKEN`/`actions: write` from hydrate/target dispatch.
 3. **Cutover cleanup**

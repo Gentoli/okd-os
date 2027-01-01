@@ -66,6 +66,10 @@ val read = mapOf(Permission.Contents to Mode.Read, Permission.Packages to Mode.R
 val publish = read + (Permission.Packages to Mode.Write)
 val login = mapOf("GH_TOKEN" to "\${{ github.token }}")
 val checkout = CustomAction("actions", "checkout", "v7", inputs = mapOf("persist-credentials" to "false"))
+val justVersion = "1.60.0"
+fun setupJust() = CustomAction("extractions", "setup-just", "v4",
+    inputs = mapOf("just-version" to justVersion))
+val hasUpstream = "UPSTREAM" in plan
 fun download(name: String) = CustomAction("actions", "download-artifact", "v8",
     inputs = mapOf("name" to name, "path" to name))
 fun upload(name: String, path: String) = CustomAction("actions", "upload-artifact", "v7",
@@ -96,7 +100,8 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
         run(command = "dnf install -y git tar gzip dnf-plugins-core")
         uses(action = checkout)
         if (builder == Builder.SIG) {
-            run(command = "bash scripts/sig.sh")
+            uses(action = setupJust())
+            run(command = "just sig build")
         } else {
             uses(action = CustomAction("actions", "checkout", "v7", inputs = mapOf(
                 "repository" to forkRepo, "ref" to revision,
@@ -116,7 +121,10 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
                     make rpm-build RPM_BUILDFLAGS=-bb RPM_VERSION="${'$'}RPM_VERSION" \
                         SOURCE_GIT_TAG="${'$'}SOURCE_GIT_TAG" SOURCE_GIT_COMMIT="${'$'}SOURCE_SHA"
                 """.trimIndent())
-                Builder.PROVIDER -> run(command = "cd source && bash ../scripts/provider.sh")
+                Builder.PROVIDER -> {
+                    uses(action = setupJust())
+                    run(command = "cd source && just --justfile ../justfile provider build")
+                }
                 Builder.SIG -> error("External RPM in OpenShift build")
             }
         }
@@ -140,7 +148,8 @@ fun WorkflowBuilder.repository(): Job<*> {
         run(command = "dnf install -y git tar gzip diffutils python3")
         uses(action = checkout)
         uses(action = download("repo"))
-        run(command = "bash scripts/install.sh")
+        uses(action = setupJust())
+        run(command = "just install run")
         uses(action = upload("rpm-report", "rpm-test-report"))
     }
 }
@@ -153,7 +162,8 @@ fun WorkflowBuilder.candidate(id: String, deps: List<Job<*>>, inputs: Map<String
             uses(action = CustomAction("actions", "checkout", "v7",
                 inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
         }
-        run(id = "push", command = "bash scripts/image.sh $id", env = login)
+        uses(action = setupJust())
+        run(id = "push", command = "just image build $id", env = login)
         jobOutputs.image = "steps.push.outputs.image"
         jobOutputs.kernel = "steps.push.outputs.kernel"
         if (id == "compose") uses(action = upload("composition", "evidence"))
@@ -176,7 +186,15 @@ fun WorkflowBuilder.kola(nodeRef: String, deps: List<Job<*>>) =
         uses(action = CustomAction("actions", "checkout", "v7", inputs = mapOf(
             "repository" to osRepo, "ref" to plan.getValue("KOLA_SHA"), "path" to "openshift-os",
             "persist-credentials" to "false")))
-        run(command = "bash scripts/kola.sh", env = login)
+        uses(action = setupJust())
+        run(command = "just kola setup-host")
+        run(command = "just kola setup-workdir")
+        run(command = "just kola login", env = login)
+        run(command = "just kola fetch-oci okd")
+        if (hasUpstream) run(command = "just kola fetch-oci upstream")
+        run(command = "just kola fetch-vm")
+        run(command = "just kola run okd")
+        if (hasUpstream) run(command = "just kola run upstream || echo '::warning::Kola tests failed for the upstream comparison image.'")
         uses(action = upload("kola-results", "\${{ runner.temp }}/kola-workdir/tmp"), condition = "always()")
     }
 
@@ -189,14 +207,16 @@ fun WorkflowBuilder.overlays(base: Job<Candidate>?) {
     val refs = mapOf("NODE" to output(node), "DTK" to output(toolkit))
     val match = job(id = "match", runsOn = ubuntu, needs = listOf(node, toolkit), env = refs) {
         uses(action = checkout)
-        run(command = "bash scripts/check-kernel.sh", env = login)
+        uses(action = setupJust())
+        run(command = "just check-kernel check", env = login)
     }
     val kola = kola(output(node), listOf(node))
     job(id = "promote", runsOn = ubuntu, permissions = publish, env = refs,
         needs = listOf(node, toolkit, match, kola), concurrency = Concurrency("promote-${target.key}")) {
         uses(action = checkout)
+        uses(action = setupJust())
         run(command = "sudo apt-get update && sudo apt-get install -y skopeo")
-        run(command = "bash scripts/promote.sh", env = login)
+        run(command = "just promote run", env = login)
     }
 }
 

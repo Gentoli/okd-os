@@ -45,7 +45,7 @@ EOF
     git -c user.name=Test -c user.email=test@example.org commit -qm fixture
     SOURCE_SHA=$(git rev-parse HEAD)
     export SOURCE_SHA
-    bash "$project/scripts/provider.sh"
+    just --justfile "$project/justfile" provider build
     rpm -qp --provides ../rpmbuild/RPMS/noarch/*.rpm | grep -Fx ose-crio-credential-provider
     cp ../rpmbuild/RPMS/noarch/*.rpm ../packages/
 )

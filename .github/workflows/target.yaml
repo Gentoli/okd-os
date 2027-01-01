@@ -39,6 +39,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: extractions/setup-just@v4
+        with:
+          just-version: '1.60.0'
       - uses: ./.github/actions/setup-kotlin
       - uses: redhat-actions/openshift-tools-installer@v3
         if: inputs.mode != 'rpms'
@@ -85,6 +88,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: extractions/setup-just@v4
+        with:
+          just-version: '1.60.0'
       - uses: ./.github/actions/setup-kotlin
       - uses: actions/setup-go@v7
         with:
@@ -115,7 +121,7 @@ jobs:
           BASE: ${{ inputs.base }}
           VM: ${{ inputs.vm }}
           COSA: ${{ inputs.cosa }}
-        run: bash scripts/render.sh
+        run: just render run
       - uses: actions/upload-artifact@v7
         with:
           name: workflow-${{ inputs.target }}
@@ -138,6 +144,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: extractions/setup-just@v4
+        with:
+          just-version: '1.60.0'
       - uses: actions/download-artifact@v8
         with:
           name: workflow-${{ inputs.target }}
@@ -153,4 +162,4 @@ jobs:
           FORCE: ${{ inputs.force }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REGISTRY_TOKEN: ${{ github.token }}
-        run: bash scripts/dispatch.sh
+        run: just dispatch run

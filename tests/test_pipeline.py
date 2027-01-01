@@ -88,13 +88,17 @@ echo "$GITHUB_SHA" """)
         openshift = {
             "kubernetes": ("kubernetes", "openshift.spec", "openshift-hack/build-rpms.sh"),
             "oc": ("oc", "oc.spec", "make rpm-build"),
-            "ecr-credential-provider": ("cloud-provider-aws", "ecr-credential-provider.spec", "provider.sh"),
-            "acr-credential-provider": ("cloud-provider-azure", "acr-credential-provider.spec", "provider.sh"),
-            "gcr-credential-provider": ("cloud-provider-gcp", "gcr-credential-provider.spec", "provider.sh"),
+            "ecr-credential-provider": ("cloud-provider-aws", "ecr-credential-provider.spec",
+                                        "just --justfile ../justfile provider build"),
+            "acr-credential-provider": ("cloud-provider-azure", "acr-credential-provider.spec",
+                                        "just --justfile ../justfile provider build"),
+            "gcr-credential-provider": ("cloud-provider-gcp", "gcr-credential-provider.spec",
+                                        "just --justfile ../justfile provider build"),
         }
         if version == "4.22":
             openshift["crio-credential-provider"] = (
-                "crio-credential-provider", "crio-credential-provider.spec", "provider.sh")
+                "crio-credential-provider", "crio-credential-provider.spec",
+                "just --justfile ../justfile provider build")
         for name, (repo, spec, command) in openshift.items():
             job = jobs["rpm-" + name]
             self.assertEqual(job["env"]["SPEC"], spec)
@@ -110,6 +114,9 @@ echo "$GITHUB_SHA" """)
             self.assertIn(command, commands)
             self.assertEqual("goversioninfo" in commands, name == "oc")
             self.assertNotIn(" apply ", commands)
+            if name not in {"kubernetes", "oc"}:
+                self.assertTrue(any(s.get("uses", "").startswith("extractions/setup-just@")
+                                    for s in job["steps"]))
             for step in job["steps"]:
                 if "run" in step:
                     run("bash", "-n", "-c", step["run"])
@@ -117,7 +124,9 @@ echo "$GITHUB_SHA" """)
         for name in ("cri-o", "cri-tools", "conmon-rs"):
             job = jobs["rpm-" + name]
             self.assertEqual(job["env"]["SPEC"], f"SPECS/{name}.spec")
-            self.assertIn("bash scripts/sig.sh", [step.get("run") for step in job["steps"]])
+            self.assertIn("just sig build", [step.get("run") for step in job["steps"]])
+            self.assertTrue(any(s.get("uses", "").startswith("extractions/setup-just@")
+                                for s in job["steps"]))
 
     def test_target_graphs(self):
         for target, count in [("4.22-c9s", 9), ("4.20-c9s", 8), ("4.22-c10s", 0)]:
@@ -149,6 +158,25 @@ echo "$GITHUB_SHA" """)
                 if count:
                     version = target.split("-")[0]
                     self.check_recipes(jobs, version)
+                    for job_id in ("install", "node", "toolkit", "match", "promote", "kola"):
+                        self.assertTrue(any(s.get("uses", "").startswith("extractions/setup-just@")
+                                            for s in jobs[job_id]["steps"]))
+                    self.assertEqual(jobs["install"]["steps"][-2]["run"], "just install run")
+                    self.assertEqual(jobs["node"]["steps"][-1]["run"], "just image build node")
+                    self.assertEqual(jobs["toolkit"]["steps"][-1]["run"], "just image build toolkit")
+                    self.assertEqual(jobs["match"]["steps"][-1]["run"], "just check-kernel check")
+                    self.assertEqual(jobs["promote"]["steps"][-1]["run"], "just promote run")
+                    kola_commands = [s["run"] for s in jobs["kola"]["steps"] if "run" in s]
+                    self.assertIn("just kola setup-host", kola_commands)
+                    self.assertIn("just kola setup-workdir", kola_commands)
+                    self.assertIn("just kola login", kola_commands)
+                    self.assertIn("just kola fetch-oci okd", kola_commands)
+                    self.assertIn("just kola fetch-oci upstream", kola_commands)
+                    self.assertIn("just kola fetch-vm", kola_commands)
+                    self.assertIn("just kola run okd", kola_commands)
+                    self.assertIn(
+                        "just kola run upstream || echo '::warning::Kola tests failed for the "
+                        "upstream comparison image.'", kola_commands)
                     self.assertEqual(outputs["oc"], f"https://github.com/openshift/oc.git release-{version} {REV} rpms/oc-{version}")
                     self.assertEqual("provider" in outputs, count == 9)
                     self.assertIn("os", outputs)
@@ -177,6 +205,10 @@ echo "$GITHUB_SHA" """)
     def test_skip_and_lookup_failure(self):
         self.assertEqual(self.resolve("4.22-c10s", stream="c9s")["strategy"], "skip")
         self.resolve("4.22-c9s", stream="error", fail=True)
+
+    def test_just_formatting(self):
+        for path in [ROOT / "justfile", *sorted((ROOT / "scripts/just").glob("*.just"))]:
+            run("just", "--fmt", "--check", "--justfile", str(path))
 
     def test_mirror_plan(self):
         lines = run("kotlinr", "pipeline/mirrors.main.kts", "--list").splitlines()
@@ -382,7 +414,8 @@ fi
                     run_env.pop(key, None)
                 else:
                     run_env[key] = value
-            run("bash", str(ROOT / "scripts/image.sh"), kind, cwd=self.root, env=run_env)
+            run("just", "--justfile", str(ROOT / "justfile"), "image", "build", kind,
+                cwd=self.root, env=run_env)
             return next(line for line in log.read_text().splitlines() if line.startswith("build "))
 
         line = build("node", "5.14.0-775.el9", "5.14.0-775.el9", "compose")
@@ -466,7 +499,8 @@ esac
             GITHUB_OUTPUT=str(self.root / "outputs-image"),
             PODMAN_LOG=str(log),
         )
-        run("bash", str(ROOT / "scripts/image.sh"), "compose", cwd=self.root, env=env)
+        run("just", "--justfile", str(ROOT / "justfile"), "image", "build", "compose",
+            cwd=self.root, env=env)
         line = next(line for line in log.read_text().splitlines() if line.startswith("build "))
         containerfile = runner_temp / "os.Containerfile"
         self.assertIn(f"-f {containerfile}", line)
@@ -499,21 +533,24 @@ esac
         # Use a throwaway Git directory to exercise orphan and fast-forward publication.
         run("git", "init", "-q", cwd=self.root)
         shutil.copytree(ROOT / "scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(ROOT / "justfile", self.root / "justfile")
         for path in ["Dockerfile", "Dockerfile.dtk"]:
             shutil.copyfile(ROOT / path, self.root / path)
         (self.root / "out").mkdir()
         workflow = self.root / "out/build.yaml"
         env = dict(self.env, TARGET="4.22-c9s")
         workflow.write_text("one")
-        first = run("bash", "scripts/stage.sh", cwd=self.root, env=env)
+        first = run("just", "stage", "run", cwd=self.root, env=env)
         files = run("git", "ls-tree", "-r", "--name-only", first, cwd=self.root).splitlines()
-        for name in ("provider.sh", "sig.sh"):
-            self.assertIn("scripts/" + name, files)
+        for name in ("justfile", "scripts/just/provider.just", "scripts/just/sig.just"):
+            self.assertIn(name, files)
         self.assertFalse(any(path.endswith(".patch") for path in files))
-        self.assertNotIn("scripts/dispatch.sh", files)
-        self.assertEqual(first, run("bash", "scripts/stage.sh", first, cwd=self.root, env=env))
+        for name in ("dispatch", "kernel", "render", "stage"):
+            self.assertNotIn(f"scripts/just/{name}.just", files)
+        self.assertFalse(any(path.endswith(".sh") for path in files))
+        self.assertEqual(first, run("just", "stage", "run", first, cwd=self.root, env=env))
         workflow.write_text("two")
-        second = run("bash", "scripts/stage.sh", first, cwd=self.root, env=env)
+        second = run("just", "stage", "run", first, cwd=self.root, env=env)
         self.assertEqual(run("git", "rev-parse", f"{second}^", cwd=self.root), first)
         self.assertEqual(run("git", "show", f"{second}:.github/workflows/build.yaml", cwd=self.root), "two")
 
@@ -532,7 +569,7 @@ esac""")
         run("git", "remote", "add", "origin", str(self.root / "remote"), cwd=self.root)
         for content in ("first", "second", "second"):
             workflow.write_text(content)
-            run("bash", "scripts/dispatch.sh", cwd=self.root, env=env)
+            run("just", "dispatch", "run", cwd=self.root, env=env)
         remote = self.root / "remote"
         tip = run("git", "rev-parse", "refs/heads/rendered/4.22-c9s", cwd=remote)
         self.assertEqual(run("git", "rev-list", "--count", tip, cwd=remote), "3")

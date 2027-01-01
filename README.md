@@ -120,11 +120,11 @@ uses the spec in that checkout. The jobs run in parallel on GitHub runners.
 |---|---|---|
 | openshift/kubernetes | `openshift.spec` | `SKIP_DIST=0 ./openshift-hack/build-rpms.sh` |
 | openshift/oc | `oc.spec` | `make rpm-build RPM_BUILDFLAGS=-bb` with pinned version and commit |
-| openshift/cloud-provider-aws | `ecr-credential-provider.spec` | [rpmbuild](scripts/provider.sh) |
-| openshift/cloud-provider-azure | `acr-credential-provider.spec` | [rpmbuild](scripts/provider.sh) |
-| openshift/cloud-provider-gcp | `gcr-credential-provider.spec` | [rpmbuild](scripts/provider.sh) |
-| openshift/crio-credential-provider (4.22) | `crio-credential-provider.spec` | [rpmbuild](scripts/provider.sh) |
-| CentOS Cloud SIG | `SPECS/{cri-o,cri-tools,conmon-rs}.spec` | [centpkg-sig sources and rpmbuild](scripts/sig.sh) |
+| openshift/cloud-provider-aws | `ecr-credential-provider.spec` | [rpmbuild](scripts/just/provider.just) |
+| openshift/cloud-provider-azure | `acr-credential-provider.spec` | [rpmbuild](scripts/just/provider.just) |
+| openshift/cloud-provider-gcp | `gcr-credential-provider.spec` | [rpmbuild](scripts/just/provider.just) |
+| openshift/crio-credential-provider (4.22) | `crio-credential-provider.spec` | [rpmbuild](scripts/just/provider.just) |
+| CentOS Cloud SIG | `SPECS/{cri-o,cri-tools,conmon-rs}.spec` | [centpkg-sig sources and rpmbuild](scripts/just/sig.just) |
 
 OpenShift classifies the three runtime packages as external in
 [4.20](https://github.com/openshift-eng/ocp-build-data/blob/openshift-4.20/group.yml)
@@ -198,14 +198,19 @@ commit. A new hydration resolves upstream again.
 ## Local checks
 
 Use Java 21 or newer, Kotlin 2.5 with `kotlinr`, Python 3 with PyYAML, jq,
-Git, actionlint and ShellCheck. The first Kotlin render fetches the pinned
-workflow-kt dependency from Maven Central. The branch tests read the two
-`okd/os-*` branches, both `rpms/oc-*` branches and `rpms/crio-credential-provider-4.22`.
-They prefer local refs and fall back to the corresponding origin refs.
+Git, actionlint, ShellCheck and `just` 1.60.0. The runtime scripts live as
+just modules under `scripts/just/`; workflows invoke them through the root
+`justfile`. The first Kotlin render fetches the pinned workflow-kt dependency
+from Maven Central. The branch tests read the two `okd/os-*` branches, both
+`rpms/oc-*` branches and `rpms/crio-credential-provider-4.22`. They prefer
+local refs and fall back to the corresponding origin refs.
 
 ```sh
 actionlint .github/workflows/*.yaml
-shellcheck scripts/*.sh tests/*.sh
+for file in justfile scripts/just/*.just; do
+  just --fmt --check --justfile "$file"
+done
+shellcheck tests/*.sh
 python3 tests/test_pipeline.py
 # Also requires rpm, rpmbuild and createrepo_c
 bash tests/rpm-smoke.sh
