@@ -5,6 +5,9 @@
 name: 'OKD 4.22-c10s · reuse'
 on:
   workflow_dispatch: {}
+  push:
+    branches:
+      - 'wf/reuse-cycle'
 permissions:
   contents: 'read'
   packages: 'read'
