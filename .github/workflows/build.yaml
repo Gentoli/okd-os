@@ -4,17 +4,22 @@
 
 name: 'OKD 4.20-c9s · compose'
 on:
-  workflow_dispatch: {}
+  push:
+    branches:
+    - 'rendered/**'
 permissions:
   contents: 'read'
   packages: 'read'
+concurrency:
+  group: 'build-4.20-c9s'
+  cancel-in-progress: false
 env:
   TARGET: '4.20-c9s'
   OKD_VERSION: '4.20'
   STREAM: 'c9s'
   EL: '9'
   REPO_VERSION: '9.6'
-  MAIN_SHA: '9ce5ec19b80caef8f9a71bd556eb9893d0f4aeb4'
+  MAIN_SHA: '9b719ab90006ea7b0db477bfcd4eb1abe9e56cc8'
   STRATEGY: 'compose'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -91,7 +96,7 @@ jobs:
     - id: 'step-2'
       uses: 'actions/checkout@v7'
       with:
-        repository: 'gentoli/okd-os'
+        repository: 'gentoli/okd-os-mirrors'
         ref: '330e4d39de7878e3a4385eefca66562c5f723ca7'
         path: 'source'
         persist-credentials: 'false'
