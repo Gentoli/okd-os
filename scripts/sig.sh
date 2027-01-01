@@ -36,6 +36,8 @@ if [ ! -f "$SPEC" ] || [ ! -f sources ]; then
   exit 1
 fi
 topdir="$GITHUB_WORKSPACE/rpmbuild"
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
 mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 while IFS= read -r filename; do
   source_file="$filename"
@@ -52,9 +54,10 @@ if [ -d SOURCES ]; then
   cp -a SOURCES/. "$topdir/SOURCES/"
 fi
 dnf builddep -y "$SPEC"
-# rpmbuild extracts Go sources below the outer workspace checkout. Disable
-# automatic VCS stamping so it does not inspect that unrelated repository.
+# Keep Go's VCS stamping away from the outer workspace checkout by building
+# outside it and disabling stamping for specs that preserve GOFLAGS.
 export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
 rpmbuild -bb "$SPEC" \
   --define "_topdir $topdir" \
+  --define "_builddir $build_dir" \
   --define "_sourcedir $topdir/SOURCES"
