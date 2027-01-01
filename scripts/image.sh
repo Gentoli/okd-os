@@ -22,7 +22,41 @@ if [[ $kind == compose ]]; then
     mkdir evidence
     (cd repo && sha256sum --check checksums)
     cp repo/{expected,checksums,okd.repo} evidence/
-    podman build --from "$BASE" "${labels[@]}" \
+    # Apply the same node-image compatibility fixes as the reuse Dockerfile:
+    # upstream images can carry a dangling /opt/cni link and no /etc policy.
+    containerfile="$RUNNER_TEMP/os.Containerfile"
+    python3 - "$PWD/os/Containerfile" "$containerfile" <<'PY'
+import sys
+from pathlib import Path
+
+source, target = map(Path, sys.argv[1:])
+needle = "/run/src/build-node-image.sh"
+fix = r'''RUN set -eux; \
+    if [ -f /usr/lib/tmpfiles.d/openshift.conf ] && \
+        grep -q '^L /opt/cni - - - - \.\./\.\./usr/lib/opt/cni$' \
+            /usr/lib/tmpfiles.d/openshift.conf; then \
+        sed -i 's|^L /opt/cni - - - - \.\./\.\./usr/lib/opt/cni$|L /opt/cni - - - - ../../var/lib/cni|' \
+            /usr/lib/tmpfiles.d/openshift.conf; \
+    fi; \
+    if [ ! -e /etc/containers/policy.json ] && \
+        [ -f /usr/share/containers/policy.json ]; then \
+        install -d /usr/lib/tmpfiles.d; \
+        printf '%s\n' \
+            'd /etc/containers 0755 root root - -' \
+            'L /etc/containers/policy.json - - - - ../../usr/share/containers/policy.json' \
+            >> /usr/lib/tmpfiles.d/openshift.conf; \
+    fi
+'''
+lines = source.read_text().splitlines(keepends=True)
+for index, line in enumerate(lines):
+    if needle in line:
+        lines.insert(index + 1, fix)
+        break
+else:
+    raise SystemExit("Containerfile build-node-image.sh line not found")
+target.write_text("".join(lines))
+PY
+    podman build --from "$BASE" "${labels[@]}" -f "$containerfile" \
         --secret id=yumrepos,src="$PWD/repo/okd.repo" \
         --volume "$PWD/repo:/run/okd-rpms:ro" --security-opt label=disable \
         --tag "$repository:$tag" os 2>&1 | tee evidence/compose.log
@@ -38,8 +72,12 @@ if [[ $kind == compose ]]; then
     kernel=$(podman run --rm --entrypoint rpm "$repository:$tag" -q --qf '%{VERSION}-%{RELEASE}' kernel-core)
 else
     kernel=${KERNEL:-${COMPOSED_KERNEL:?missing kernel}}
-    replace=true
-    [[ -n ${KERNEL:-} ]] || replace=false
+    replace=false
+    if [[ -n ${KERNEL:-} && ${KERNEL:-} != "${COMPOSED_KERNEL:-}" ]]; then
+        # Reuse builds replace the upstream kernel; compose builds only
+        # override it when the pinned kernel differs from the composed one.
+        replace=true
+    fi
     file=Dockerfile
     if [[ $kind == toolkit ]]; then
         repository="$REGISTRY/driver-toolkit"

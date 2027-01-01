@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -315,6 +316,157 @@ echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
         conflict = commit("conflicting upstream change", "manifest-el9-shared.yaml")
         self.assertEqual(maintain("conflict", conflict), "resolved")
         self.assertEqual(git("rev-parse", "coreos/c9s"), old)
+
+    def test_rpm_query_fallback(self):
+        self.assertIn("%{PAYLOADDIGEST}", repository.QUERY)
+        self.assertIn("%{PAYLOADSHA256}", repository.RPM6_QUERY)
+        self.fixture("rpm", """
+if [[ $* == *PAYLOADDIGEST* ]]; then
+    echo 'error: incorrect format: unknown tag: "PAYLOADDIGEST"' >&2
+    exit 0
+fi
+echo 'cri-o 0 1 1.el9 x86_64 header digest'
+""")
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root}:{os.environ['PATH']}"}):
+            query, line = repository.query_rpm(self.root / "x.rpm")
+        self.assertEqual(query, repository.RPM6_QUERY)
+        self.assertEqual(line, "cri-o 0 1 1.el9 x86_64 header digest")
+
+    def test_image_kernel_replacement(self):
+        self.fixture("podman", r"""
+if [[ $1 == login ]]; then
+    cat >/dev/null
+    exit 0
+fi
+printf '%s\n' "$*" >> "$PODMAN_LOG"
+if [[ $1 == push ]]; then
+    while [[ $# -gt 0 ]]; do
+        if [[ $1 == --digestfile ]]; then
+            printf 'sha256:%064d\n' 1 > "$2"
+            shift
+        fi
+        shift
+    done
+fi
+""")
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        log = self.root / "podman.log"
+        env = dict(
+            self.env, PATH=f"{self.root}:{os.environ['PATH']}",
+            GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=REV,
+            GITHUB_REPOSITORY="Gentoli/okd-os", GH_TOKEN="token",
+            GITHUB_ACTOR="tester", TARGET="4.22-c9s", OKD_VERSION="4.22",
+            REGISTRY="ghcr.io/gentoli", PAYLOAD=DIGEST,
+            RELEASE_TAG="4.22.0-okd-scos.10", RELEASE_SHA=REV,
+            STREAM="c9s", EL="9", BASE=DIGEST, OS_SHA=FORK,
+            SOURCE="quay.io/example/base@sha256:" + "d" * 64,
+            RUNNER_TEMP=str(runner_temp),
+            GITHUB_OUTPUT=str(self.root / "outputs-image"),
+            PODMAN_LOG=str(log),
+        )
+
+        def build(kind, kernel, composed, strategy):
+            log.write_text("")
+            run_env = dict(env, STRATEGY=strategy)
+            for key, value in (("KERNEL", kernel), ("COMPOSED_KERNEL", composed)):
+                if value is None:
+                    run_env.pop(key, None)
+                else:
+                    run_env[key] = value
+            run("bash", str(ROOT / "scripts/image.sh"), kind, cwd=self.root, env=run_env)
+            return next(line for line in log.read_text().splitlines() if line.startswith("build "))
+
+        line = build("node", "5.14.0-775.el9", "5.14.0-775.el9", "compose")
+        self.assertIn("REPLACE_KERNEL=false", line)
+        self.assertIn("VERSION=5.14.0-775.el9", line)
+
+        line = build("node", "5.14.0-775.el9", "5.14.0-774.el9", "compose")
+        self.assertIn("REPLACE_KERNEL=true", line)
+        self.assertIn("VERSION=5.14.0-775.el9", line)
+
+        line = build("node", "5.14.0-775.el9", None, "reuse")
+        self.assertIn("REPLACE_KERNEL=true", line)
+        self.assertIn("VERSION=5.14.0-775.el9", line)
+
+        line = build("node", None, "5.14.0-775.el9", "compose")
+        self.assertIn("REPLACE_KERNEL=false", line)
+        self.assertIn("VERSION=5.14.0-775.el9", line)
+
+        line = build("toolkit", "5.14.0-775.el9", "5.14.0-775.el9", "compose")
+        self.assertIn("-f Dockerfile.dtk", line)
+        self.assertIn("VERSION=5.14.0-775.el9", line)
+
+    def test_image_compose_containerfile(self):
+        self.fixture("podman", r"""
+if [[ $1 == login ]]; then
+    cat >/dev/null
+    exit 0
+fi
+printf '%s\n' "$*" >> "$PODMAN_LOG"
+case "$1" in
+    build) ;;
+    create) echo container-id ;;
+    run)
+        if [[ $* == *kernel-core* ]]; then
+            echo 5.14.0-775.el9
+        else
+            cat repo/expected
+        fi
+        ;;
+    cp)
+        mkdir -p evidence
+        cp repo/okd.repo evidence/secret.repo
+        ;;
+    push)
+        while [[ $# -gt 0 ]]; do
+            if [[ $1 == --digestfile ]]; then
+                printf 'sha256:%064d\n' 1 > "$2"
+                shift
+            fi
+            shift
+        done
+        ;;
+esac
+""")
+        (self.root / "os").mkdir()
+        (self.root / "os/Containerfile").write_text(
+            "FROM base as build\n"
+            "RUN --mount=type=bind,target=/run/src /run/src/build-node-image.sh\n"
+            "FROM build as metadata\n"
+            "RUN true\n")
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/provenance.py").write_text("pass\n")
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / "expected").write_text("cri-o 0 1 1.el9 x86_64 header payload\n")
+        (repo / "okd.repo").write_text("[okd-local]\n")
+        (repo / "query").write_text("%{NAME}\n")
+        run("bash", "-c", "sha256sum expected okd.repo query > checksums", cwd=repo)
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        log = self.root / "podman.log"
+        env = dict(
+            self.env, PATH=f"{self.root}:{os.environ['PATH']}",
+            GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=REV,
+            GITHUB_REPOSITORY="Gentoli/okd-os", GH_TOKEN="token",
+            GITHUB_ACTOR="tester", TARGET="4.22-c9s", OKD_VERSION="4.22",
+            REGISTRY="ghcr.io/gentoli", PAYLOAD=DIGEST,
+            RELEASE_TAG="4.22.0-okd-scos.10", RELEASE_SHA=REV,
+            STREAM="c9s", EL="9", STRATEGY="compose",
+            BASE=DIGEST, OS_SHA=FORK, RUNNER_TEMP=str(runner_temp),
+            GITHUB_OUTPUT=str(self.root / "outputs-image"),
+            PODMAN_LOG=str(log),
+        )
+        run("bash", str(ROOT / "scripts/image.sh"), "compose", cwd=self.root, env=env)
+        line = next(line for line in log.read_text().splitlines() if line.startswith("build "))
+        containerfile = runner_temp / "os.Containerfile"
+        self.assertIn(f"-f {containerfile}", line)
+        generated = containerfile.read_text()
+        self.assertLess(generated.index("L /opt/cni"), generated.index("FROM build as metadata"))
+        output = (self.root / "outputs-image").read_text()
+        self.assertIn("image=ghcr.io/gentoli/stream-coreos@sha256:", output)
+        self.assertIn("kernel=5.14.0-775.el9", output)
 
     def test_transaction_origin(self):
         (self.root / "expected").write_text("cri-o 0 1 1.el9 x86_64 header payload\n")

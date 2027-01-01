@@ -162,8 +162,10 @@ It uses native Actions runners without Kotlin at build time.
   the saved policy byte for byte and requires the latest successful transaction
   for each local package to name `okd-rpm-build` as its source.
 - Native jobs build candidate images, run Kola and compare node and toolkit
-  kernels. Only a successful current plan may move both stable tags. Registry
-  writes are sequential. Rerun a failed publication to reconcile the pair.
+  kernels. Candidate Kola failures fail the run; upstream comparison failures
+  warn so a known-broken upstream image does not block a repaired candidate.
+  Only a successful current plan may move both stable tags. Registry writes
+  are sequential. Rerun a failed publication to reconcile the pair.
 - An unchanged rendered tree reuses its commit. Hydration skips dispatch if
   both stable images already reference it. `force` reruns that plan and
   `rebuild_base` bypasses the base cache. Individual RPM jobs are rebuilt on
