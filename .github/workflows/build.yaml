@@ -14,7 +14,7 @@ env:
   STREAM: 'c9s'
   EL: '9'
   REPO_VERSION: '9.8'
-  MAIN_SHA: '1597aa0100ca3512edec07dfc447c6749b8aca33'
+  MAIN_SHA: '9ce5ec19b80caef8f9a71bd556eb9893d0f4aeb4'
   STRATEGY: 'compose'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
