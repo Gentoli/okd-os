@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.4"]
+# ///
 """Prepare a fork, run Copilot, then check its proposed commits on a separate runner."""
 import json
 import os
@@ -7,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from repository import policy, SIG
+from runtime.repository import policy, SIG
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP = Path(os.environ["RUNNER_TEMP"])
@@ -98,6 +102,8 @@ def prepare(verify):
             parent = git("rev-parse", f"{marker}^")
             git("merge-base", "--is-ancestor", parent, BASE)
             if parent == BASE:
+                if verify:
+                    validate(old, git("rev-list", "--reverse", f"{BASE}..{old}").split())
                 output(update="false", old=old, head=old, work=WORK, target=TARGET)
                 return
         else:

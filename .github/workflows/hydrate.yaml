@@ -84,7 +84,7 @@ jobs:
           NODE: ${{ inputs.node }}
           TARGET: ${{ inputs.target }}
         run: |
-          [[ $TARGET != all && $NODE =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] ||
+          [[ $TARGET != all && $NODE =~ ^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] ||
               { echo 'Choose a single target and a pinned GHCR node image' >&2; exit 1; }
       - id: source
         if: inputs.mode != 'rpms'
@@ -98,7 +98,7 @@ jobs:
           # shellcheck disable=SC2129
           echo "request=$upstream main $rev coreos/c9s" >> "$GITHUB_OUTPUT"
           echo "cosa=$cosa@$digest" >> "$GITHUB_OUTPUT"
-          echo "key=$(cat .github/workflows/build-scos-base.yaml justfile scripts/just/scos-base.just | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "key=$(cat .github/workflows/build-scos-base.yaml justfile scripts/scos-base.just | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   sync-coreos:
     if: inputs.mode != 'rpms'

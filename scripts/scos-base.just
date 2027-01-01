@@ -12,8 +12,8 @@ inspect:
     sudo apt-get update && sudo apt-get install -y skopeo
     printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
     repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scos-base"
-    base=$(skopeo inspect --no-tags "docker://$repo:c9s") || exit 0
-    vm=$(skopeo inspect --no-tags "docker://$repo:c9s-vm") || exit 0
+    base=$(skopeo inspect --no-tags --retry-times 3 "docker://$repo:c9s") || exit 0
+    vm=$(skopeo inspect --no-tags --retry-times 3 "docker://$repo:c9s-vm") || exit 0
     pair=$(jq -r '.Labels["io.okd.pair"]' <<< "$base")
     built_ok=true
     now=$(date -u +%s)

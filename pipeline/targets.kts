@@ -25,18 +25,6 @@ data class ForkRule(val target: String, val kind: String, val upstreamUrl: Strin
                     val paths: List<String>, val references: Map<String, String> = emptyMap()) {
     val url = MIRROR_URL
     val branch = mirrorRef(upstreamUrl, upstreamBranch)
-    fun toJson(): String = buildString {
-        append("{\"target\":").append(json(target))
-        append(",\"kind\":").append(json(kind))
-        append(",\"url\":").append(json(url))
-        append(",\"branch\":").append(json(branch))
-        append(",\"upstreamUrl\":").append(json(upstreamUrl))
-        append(",\"upstreamBranch\":").append(json(upstreamBranch))
-        append(",\"paths\":[").append(paths.joinToString(",") { json(it) }).append("]")
-        append(",\"references\":{")
-        append(references.entries.joinToString(",") { "${json(it.key)}:${json(it.value)}" })
-        append("}}")
-    }
 }
 
 data class SigSource(val project: String, val url: String,
@@ -47,7 +35,6 @@ data class MirrorSource(val url: String, val branch: String, val optional: Boole
     val ref = mirrorRef(url, branch)
 }
 
-fun json(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 fun githubUrl(repository: String) = "https://github.com/$repository.git"
 fun osFork(version: String) = "okd/os-$version"
 fun ocFork(version: String) = "rpms/oc-$version"
@@ -80,7 +67,7 @@ val sigReferenceBranches = mapOf(
     "c10s" to "c10s-sig-cloud-okd-4.20",
 )
 
-data class Target(val key: String, val repoVersion: String) {
+data class Target(val key: String) {
     val version = key.substringBefore('-')
     val stream = key.substringAfter('-')
     val el = stream.removePrefix("c").removeSuffix("s")
@@ -100,8 +87,8 @@ data class Target(val key: String, val repoVersion: String) {
     val providers = components.filter { it.builder == Builder.PROVIDER }.map { it.name }
 }
 
-val targets = listOf(Target("4.20-c9s", "9.6"), Target("4.22-c9s", "9.8"),
-                     Target("4.22-c10s", "10.0")).associateBy { it.key }
+val targets = listOf(Target("4.20-c9s"), Target("4.22-c9s"),
+                     Target("4.22-c10s")).associateBy { it.key }
 val versions = targets.values.map { it.version }.distinct()
 val forkRules: Map<String, ForkRule> = buildMap {
     fun add(rule: ForkRule) {
@@ -146,7 +133,6 @@ val mirrorSources: List<MirrorSource> = (
 ).groupBy { it.url to it.branch }
     .map { (key, duplicates) -> MirrorSource(key.first, key.second, duplicates.all { it.optional }) }
 
-fun key(name: String) = name.replace('-', '_').uppercase()
 fun sha(value: String) = value.also { require(it.matches(Regex("[a-f0-9]{40}"))) { "Invalid git commit: $it" } }
 fun image(value: String) = value.also {
     require(it.matches(Regex("[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}"))) { "Expected digest: $it" }

@@ -6,11 +6,13 @@ from pathlib import Path
 
 workspace = Path(os.environ["GITHUB_WORKSPACE"])
 report_path = workspace / "rpm-test-report" / "rpm-versions.txt"
-rpm_files = sorted(
-    path
-    for path in (workspace / "repo").rglob("*.rpm")
-    if path.stem in {line.split()[0] for line in (workspace / "repo/expected").read_text().splitlines()}
+expected_names = sorted(
+    {
+        line.split()[0]
+        for line in (workspace / "repo/expected").read_text().splitlines()
+    }
 )
+rpm_files = [workspace / "repo" / f"{name}.rpm" for name in expected_names]
 binary_dirs = (
     "/bin/",
     "/sbin/",

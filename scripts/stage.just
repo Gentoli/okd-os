@@ -7,7 +7,7 @@ run $parent='':
     sandbox=$(mktemp -d)
     export GIT_INDEX_FILE="$sandbox/index"
     git read-tree --empty
-    git add -f -- Dockerfile Dockerfile.dtk justfile scripts/just/{check-kernel,image,install,kola,promote,provider,sig}.just scripts/{provenance,repository,versions}.py
+    git restore --source="$GITHUB_SHA" --staged -- Dockerfile Dockerfile.dtk justfile scripts/runtime
     oid=$(git hash-object -w out/build.yaml)
     git update-index --add --cacheinfo "100644,$oid,.github/workflows/build.yaml"
     tree=$(git write-tree)

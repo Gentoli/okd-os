@@ -73,10 +73,14 @@ Rules:
 - Created only by `sync-fork` publication; each stack is linear on its pinned
   `upstream/...` commit and starts with the `PATCH/<upstream-branch>` identity
   commit (`.okd-fork`).
-- Fork branch updates are signed (when possible) and published with
-  `--force-with-lease` against the observed old head. Rebases/refreshes are
-  allowed; the old head is always preserved by a `source` tag atomically in the
-  same push before it can become unreachable.
+- Fork branch updates are signed (when possible) and published with an atomic
+  push and `--force-with-lease` against the observed old head. Rebases/refreshes
+  are allowed. When an observed old head exists and differs from the published
+  head, the same push also includes `source/<target>/<old-head>`, including the
+  first refresh of an untagged legacy fork. Both source tag refspecs are
+  unforced: an existing tag that names the same commit is a no-op, while a tag
+  that names a different commit aborts the entire atomic push, leaving the fork
+  branch at its old head.
 - Fork branches are not deleted because of age or inactivity while their target
   remains declared in `pipeline/targets.kts`.
 - Retirement: remove the target/rule from Kotlin policy first. The retirement
@@ -96,8 +100,11 @@ These are immutable provenance anchors for signed fork commits that were
 consumed by rendered plans. They live with the fork branches in
 `okd-os-mirrors`, not in `okd-os`.
 
-- Created atomically with the fork branch update.
-- Never moved or rewritten. If a fork branch is later rebased or
+- Created atomically with the fork branch update. The published head receives
+  `source/<target>/<new-head>`; an observed old head that differs from the new
+  head also receives `source/<target>/<old-head>` in the same push.
+- Never moved or rewritten. A tag update is unforced, so a conflicting tag
+  aborts the whole atomic publication. If a fork branch is later rebased or
   force-updated, the previous signed commit remains reachable through its tag.
 - Never delete a source tag that is referenced by the current head of any
   active `rendered/<key>` branch.
@@ -134,7 +141,7 @@ Rendered-branch model (no proposed-branch flow, no plan SHA):
   rendered state and the dispatch ref.
 - Hydration renders `build.yaml` and creates a linear child commit containing
   the generated workflow plus the exact runtime `Dockerfile*`, `justfile`,
-  runtime `scripts/just/` modules, `scripts/` Python files, and `out/`
+  runtime `scripts/runtime/` modules and Python files, and `out/`
   artifacts. The rendered commit SHA is the complete identity: all
   resolved input SHAs, digests, and plan values are already encoded in
   `build.yaml` and the commit tree.
@@ -146,10 +153,11 @@ Rendered-branch model (no proposed-branch flow, no plan SHA):
   nothing. If a retrigger is needed for `force` or stale candidate images while
   the tree is unchanged, create a new same-tree child commit on the branch so
   the push event fires; do not rewrite history.
-- A generated workflow uses per-target concurrency with
-  `cancel-in-progress: false`. A superseded run may finish building, but
-  promotion refuses to run unless `rendered/<target>` head equals the run's
-  `GITHUB_SHA`.
+- A generated workflow uses branch-based concurrency
+  (`build-${{ github.ref_name }}`) with `cancel-in-progress: false`. Release
+  compose/reuse share their branch group while manual RPM/Kola modes have
+  separate groups. A superseded run may finish building, but promotion refuses
+  to run unless `rendered/<target>` head equals the run's `GITHUB_SHA`.
 - Rollback is an append-only restore commit on `rendered/<target>` whose tree
   restores an earlier rendered commit (parent = current head), preserving
   history and triggering a normal build. No force-push/rewrite.
@@ -167,7 +175,7 @@ Rendered-branch model (no proposed-branch flow, no plan SHA):
 | Trigger | Cleanup action |
 | --- | --- |
 | Every hydration start (`mirrors` job) | Delete orphan `staging/**` refs in the mirror repo; prune optional `upstream/**` refs absent upstream; add/refresh required upstream refs. |
-| Every sync publish | Delete its own staging ref; create/update fork branch and `source/<target>/<sha>` atomically. |
+| Every sync publish | Delete its own staging ref; atomically create/update the fork branch, tag the published head, and tag the previous head when it exists and differs; unforced tag conflicts abort the entire push. |
 | Scheduled janitor (weekly) | Delete `staging/**` older than 24h; delete fork branches retired >30 days ago; prune `source/**` tags outside the 90-day/last-10 policy unless referenced by an active rendered head; delete retired `rendered/<key>` branches after 30-day grace; prune legacy `build/**` tags after the 14-day grace period. |
 | Manual/admin | Only path for out-of-policy refs in the mirror repo, or deleting retired targets/tags early after review. |
 
@@ -187,18 +195,21 @@ Safety rules for cleanup:
 1. **Mirror fork storage first**
    - Change `FORK_URL`, `sync-fork.yaml` staging/sign/publish target repository,
      maintained-fork build checkouts (`pipeline/build.main.kts`), and
-     `scripts/just/sig.just` fork URL to `Gentoli/okd-os-mirrors`.
+     `scripts/runtime/sig.just` fork URL to `Gentoli/okd-os-mirrors`.
    - Publish `source/<target>/<sha>` tags to the mirror as part of the atomic
      fork push.
    - Migrate existing fork branches and source tags from `okd-os` to
-     `okd-os-mirrors`; verify SHAs match before switching consumers.
+     `okd-os-mirrors`; verify SHAs match before switching consumers. Preserve
+     each legacy fork head and ensure it is reachable from a
+     `source/<target>/<sha>` tag; the first refresh of an untagged fork also
+     creates that tag in the same atomic push as the branch update.
 2. **Push-native rendered branches**
    - Generated `build.yaml`: trigger on `push` to `rendered/**`; add per-target
      concurrency.
-   - `scripts/just/dispatch.just`: remove `build/**` tag creation and
+   - `scripts/dispatch.just`: remove `build/**` tag creation and
      `workflow_dispatch`; push `rendered/<key>` with plain fast-forward;
      handle same-tree retrigger as a new child commit.
-   - `scripts/just/promote.just`: guard on `refs/heads/rendered/<target>` and keep the
+   - `scripts/runtime/promote.just`: guard on `refs/heads/rendered/<target>` and keep the
      `rendered/<target> HEAD == GITHUB_SHA` superseded check.
    - Remove `DISPATCH_TOKEN`/`actions: write` from hydrate/target dispatch.
 3. **Cutover cleanup**

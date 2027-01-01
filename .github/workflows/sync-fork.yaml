@@ -44,8 +44,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@v9.0.0
+        with:
+          version: '0.14.0'
+          enable-cache: false
       - id: prepare
-        run: python3 scripts/sync.py prepare
+        run: uv run scripts/sync.py prepare
       - uses: actions/setup-node@v7
         if: steps.prepare.outputs.update == 'true'
         with:
@@ -59,7 +63,7 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
           OLD: ${{ steps.prepare.outputs.old }}
           MARKER: ${{ steps.prepare.outputs.marker }}
-        run: python3 scripts/sync.py agent
+        run: uv run scripts/sync.py agent
       - id: app
         uses: actions/create-github-app-token@v3
         with:
@@ -71,7 +75,7 @@ jobs:
       - id: verify
         env:
           EXPECTED_OLD: ${{ steps.prepare.outputs.old }}
-        run: python3 scripts/sync.py verify
+        run: uv run scripts/sync.py verify
       - name: Stage the upstream parent
         id: stage
         if: steps.verify.outputs.update == 'true'
@@ -116,8 +120,11 @@ jobs:
             echo "::warning title=Unsigned publish::Signed publication was unavailable; publishing validated commit $HEAD_SHA"
             SIGNED=$HEAD_SHA
           fi
-          git push --atomic --force-with-lease="$ref:$OLD" origin \
-            "$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED"
+          refs=("$SIGNED:$ref" "$SIGNED:refs/tags/source/$TARGET/$SIGNED")
+          if [[ -n $OLD && $OLD != "$SIGNED" ]]; then
+            refs+=("$OLD:refs/tags/source/$TARGET/$OLD")
+          fi
+          git push --atomic --force-with-lease="$ref:$OLD" origin "${refs[@]}"
           echo "sha=$SIGNED" >> "$GITHUB_OUTPUT"
       - name: Write sync result
         if: inputs.result != ''

@@ -36,12 +36,27 @@ publish:
         sudo apt-get update && sudo apt-get install -y skopeo
         printf '%s' "$REGISTRY_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         current_pair=true
+        pair=
         for name in stream-coreos driver-toolkit; do
-            revision=$(skopeo inspect --no-tags --format '{{{{index .Labels "org.opencontainers.image.revision"}}' \
-                "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name:$TARGET") || revision=
-            if [[ $revision != "$commit" ]]; then current_pair=false; fi
+            labels=$(skopeo inspect --no-tags --retry-times 3 \
+                --format '{{{{index .Labels "org.opencontainers.image.revision"}}|{{{{index .Labels "pw.dos.okd.pair"}}' \
+                "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name:$TARGET") || labels=
+            revision=
+            image_pair=
+            if [[ $labels == *"|"* ]]; then
+                revision=${labels%%|*}
+                image_pair=${labels#*|}
+            fi
+            if [[ $revision != "$commit" || -z $image_pair ]]; then
+                current_pair=false
+            fi
+            if [[ -z $pair ]]; then
+                pair=$image_pair
+            elif [[ $image_pair != "$pair" ]]; then
+                current_pair=false
+            fi
         done
-        if [[ $current_pair == true ]]; then
+        if [[ $current_pair == true && -n $pair ]]; then
             echo "Both $TARGET tags already use $commit" >> "$GITHUB_STEP_SUMMARY"
             : > "{{ skip_state }}"
             exit 0

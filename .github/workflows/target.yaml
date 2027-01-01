@@ -33,8 +33,9 @@ jobs:
     outputs:
       strategy: ${{ steps.plan.outputs.strategy }}
       pins: ${{ steps.plan.outputs.pins }}
-      version: ${{ steps.plan.outputs.version }}
       syncs: ${{ steps.plan.outputs.syncs }}
+      has_syncs: ${{ steps.plan.outputs.has_syncs }}
+      sources: ${{ steps.plan.outputs.sources }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,7 +64,7 @@ jobs:
     if: >-
       !cancelled() && needs.resolve.result == 'success' &&
       needs.resolve.outputs.strategy != 'skip' &&
-      needs.resolve.outputs.syncs != '{"include":[]}'
+      needs.resolve.outputs.has_syncs == 'true'
     permissions:
       contents: read
       copilot-requests: write
@@ -98,26 +99,16 @@ jobs:
           cache: false
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - uses: actions/download-artifact@v8
-        if: needs.resolve.outputs.syncs != '{"include":[]}'
+        if: needs.resolve.outputs.has_syncs == 'true'
         with:
           pattern: sync-result-${{ inputs.target }}-*
           path: ${{ runner.temp }}/sync-results
           merge-multiple: true
-      - name: Load sync results
-        if: needs.resolve.outputs.syncs != '{"include":[]}'
-        run: |
-          set -euo pipefail
-          for pair in os:OS_SHA oc:OC_SHA provider:CRIO_CREDENTIAL_PROVIDER_SHA crio:CRI_O_SHA tools:CRI_TOOLS_SHA; do
-            key=${pair%%:*}
-            var=${pair##*:}
-            file="$RUNNER_TEMP/sync-results/${{ inputs.target }}-$key.sha"
-            if [[ -f $file ]]; then
-              echo "$var=$(cat "$file")" >> "$GITHUB_ENV"
-            fi
-          done
       - env:
           TARGET: ${{ inputs.target }}
           PINS: ${{ needs.resolve.outputs.pins }}
+          SOURCES_JSON: ${{ needs.resolve.outputs.sources }}
+          SYNC_RESULTS_DIR: ${{ runner.temp }}/sync-results
           BASE: ${{ inputs.base }}
           VM: ${{ inputs.vm }}
           COSA: ${{ inputs.cosa }}

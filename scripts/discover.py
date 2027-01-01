@@ -1,5 +1,6 @@
 """Resolve the latest stable OKD release, payload, and source stream metadata."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -98,13 +99,14 @@ def discover(version):
     dtk = component(release_info, "driver-toolkit")
     node_stream = ""
     dtk_stream = ""
-    if node:
-        node_stream = stream(node)
-        if not node_stream:
-            print("Missing node stream label", file=sys.stderr)
-            raise SystemExit(1)
-    if dtk:
-        dtk_stream = stream(dtk)
+    if os.environ.get("BUILD_MODE") != "kola":
+        if node:
+            node_stream = stream(node)
+            if not node_stream:
+                print("Missing node stream label", file=sys.stderr)
+                raise SystemExit(1)
+        if dtk:
+            dtk_stream = stream(dtk)
 
     print(f"RELEASE_TAG={tag}")
     print(f"RELEASE_SHA={revision}")

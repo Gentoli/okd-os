@@ -4,9 +4,9 @@ import sqlite3
 import sys
 
 
-def verify(directory):
+def verify(expected_path, history_dir):
     required = {}
-    for line in (directory / "expected").read_text().splitlines():
+    for line in Path(expected_path).read_text().splitlines():
         name, epoch, version, release, arch, _, _ = line.split()
         required[name] = (int(epoch), version, release, arch)
     if not required:
@@ -14,7 +14,7 @@ def verify(directory):
 
     # libdnf/transaction/Types.hpp: DONE and the forward actions install,
     # downgrade, upgrade and reinstall. Ignore the outgoing side of replacements.
-    uri = (directory / "history.sqlite").resolve().as_uri() + "?mode=ro"
+    uri = (Path(history_dir) / "history.sqlite").resolve().as_uri() + "?mode=ro"
     db = sqlite3.connect(uri, uri=True)
     try:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -42,4 +42,6 @@ def verify(directory):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]))
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: provenance.py EXPECTED HISTORY_DIR")
+    verify(Path(sys.argv[1]), Path(sys.argv[2]))

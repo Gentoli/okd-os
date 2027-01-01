@@ -5,14 +5,53 @@ project=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{os,packages,db}
-ref=okd/os-4.22
-git show-ref --verify --quiet "refs/heads/$ref" || ref="origin/$ref"
-for file in c9s.repo packages-openshift.yaml; do
-    git show "$ref:$file" > "$tmp/os/$file"
-done
+# Offline OS policy fixture; mirrors tests/test_c1.py.
+cat > "$tmp/os/c9s.repo" <<'EOF'
+[c9s-baseos]
+name=CentOS Stream 9 - BaseOS
+baseurl=https://example.invalid/%{releasever}/BaseOS
+gpgcheck=1
+enabled=1
+
+[c9s-appstream]
+name=CentOS Stream 9 - AppStream
+baseurl=https://example.invalid/%{releasever}/AppStream
+gpgcheck=1
+enabled=1
+
+[c9s-sig-nfv]
+name=CentOS Stream 9 - SIG NFV
+baseurl=https://example.invalid/%{releasever}/NFV
+gpgcheck=1
+enabled=1
+EOF
+cat > "$tmp/os/packages-openshift.yaml" <<'EOF'
+metadata:
+  ocp_version: "4.22"
+
+conditional-include:
+  - if:
+    - osversion != "rhel-9.6"
+    - osversion != "centos-9"
+    include:
+      repos: [ENOEXIST]
+  - if: osversion == "centos-10"
+    include:
+      repos: [c10s-baseos, c10s-extra]
+  - include:  # reordered: include appears before if
+      repos:
+        - c9s-appstream  # inline comment
+        - c9s-baseos
+        - c9s-sig-nfv
+        - okd-rpm-build
+    if: osversion == "centos-9"
+packages:
+  - cri-o cri-tools
+  - openshift-clients openshift-kubelet
+EOF
 cd "$tmp"
 export PROVIDERS="ecr-credential-provider acr-credential-provider gcr-credential-provider crio-credential-provider"
-export STRATEGY=compose OKD_VERSION=4.22 REPO_VERSION=9.8
+export STRATEGY=compose OKD_VERSION=4.22
 # Exercise the provider archive layout and rpmbuild command with a prepatched spec.
 (
     export COMPONENT=crio-credential-provider SPEC=crio-credential-provider.spec
@@ -72,8 +111,8 @@ EOF
         --define '__os_install_post %{nil}' --define '__check_files %{nil}' -bb "$pkg.spec"
 }
 for name in $names; do build "$name" local; done
-python3 "$project/scripts/repository.py"
-(cd repo && sha256sum --check --quiet checksums)
+python3 "$project/scripts/runtime/repository.py"
+test ! -e repo/checksums
 test -s repo/repodata/repomd.xml
 mapfile -t required < <(cut -d' ' -f1 repo/expected)
 rpm --dbpath "$tmp/db" -i --justdb --nodeps --noscripts repo/*.rpm

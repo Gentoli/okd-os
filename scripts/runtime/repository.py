@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.4"]
+# ///
 """One artifact and one DNF policy for install tests and OS composition."""
 import configparser
 import os
@@ -5,6 +9,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+
+import yaml
 
 BASE_QUERY = "%{NAME} %{EPOCHNUM} %{VERSION} %{RELEASE} %{ARCH} %{SHA1HEADER} "
 QUERY = BASE_QUERY + "%{PAYLOADDIGEST}\\n"
@@ -27,11 +33,28 @@ def query_rpm(path, query=None):
 
 def policy(names, source):
     local = "okd-rpm-build"
-    manifest = (source / "packages-openshift.yaml").read_text()
-    # Limit the sources to the actual CentOS 9 treefile stanza.
-    stanza = manifest.split('if: osversion == "centos-9"', 1)[1].split("  - if:", 1)[0]
-    ids = re.findall(r"^        - ([\w.-]+)\s*$", stanza, re.M)
-    if set(ids) != {local, "c9s-baseos", "c9s-appstream", "c9s-sig-nfv"}:
+    expected = {local, "c9s-baseos", "c9s-appstream", "c9s-sig-nfv"}
+    manifest = yaml.safe_load((source / "packages-openshift.yaml").read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError("Unexpected OS manifest layout")
+    entries = manifest.get("conditional-include")
+    if not isinstance(entries, list):
+        raise ValueError("Missing conditional-include list")
+    matches = [
+        entry for entry in entries
+        if isinstance(entry, dict) and entry.get("if") == 'osversion == "centos-9"'
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f'Expected exactly one conditional entry for osversion == "centos-9", found {len(matches)}'
+        )
+    include = matches[0].get("include")
+    if not isinstance(include, dict):
+        raise ValueError("Missing CentOS 9 include block")
+    ids = include.get("repos")
+    if not isinstance(ids, list) or not all(isinstance(repo, str) for repo in ids):
+        raise ValueError(f"Unexpected CentOS 9 repository list: {ids}")
+    if len(ids) != len(set(ids)) or set(ids) != expected:
         raise ValueError(f"Review unexpected CentOS 9 repositories: {ids}")
     upstream = configparser.ConfigParser(interpolation=None)
     upstream.read(source / "c9s.repo")
@@ -71,9 +94,6 @@ def assemble():
     else:
         (repo / "okd.repo").write_text("[okd-local]\nname=OKD\nbaseurl=file:///run/okd-rpms\ngpgcheck=0\n")
     subprocess.run(["createrepo_c", "."], cwd=repo, check=True)
-    with (repo / "checksums").open("wb") as sums:
-        files = [str(p.relative_to(repo)) for p in sorted(repo.rglob("*")) if p.is_file() and p.name != "checksums"]
-        subprocess.run(["sha256sum", "--", *files], cwd=repo, stdout=sums, check=True)
 
 
 if __name__ == "__main__":
