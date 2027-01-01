@@ -4,17 +4,22 @@
 
 name: 'OKD 4.22-c9s · compose'
 on:
-  workflow_dispatch: {}
+  push:
+    branches:
+    - 'rendered/**'
 permissions:
   contents: 'read'
   packages: 'read'
+concurrency:
+  group: 'build-4.22-c9s'
+  cancel-in-progress: false
 env:
   TARGET: '4.22-c9s'
   OKD_VERSION: '4.22'
   STREAM: 'c9s'
   EL: '9'
   REPO_VERSION: '9.8'
-  MAIN_SHA: '9ce5ec19b80caef8f9a71bd556eb9893d0f4aeb4'
+  MAIN_SHA: '9b719ab90006ea7b0db477bfcd4eb1abe9e56cc8'
   STRATEGY: 'compose'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -92,7 +97,7 @@ jobs:
     - id: 'step-2'
       uses: 'actions/checkout@v7'
       with:
-        repository: 'gentoli/okd-os'
+        repository: 'gentoli/okd-os-mirrors'
         ref: '9bc6f3a173b02f0abe1ed99eaca855f45968cd14'
         path: 'source'
         persist-credentials: 'false'
@@ -257,7 +262,7 @@ jobs:
     - id: 'step-2'
       uses: 'actions/checkout@v7'
       with:
-        repository: 'gentoli/okd-os'
+        repository: 'gentoli/okd-os-mirrors'
         ref: 'd14abf1a98e8067ef96bcd5528bc09d8a16f95d0'
         path: 'source'
         persist-credentials: 'false'
@@ -285,7 +290,7 @@ jobs:
       SPEC: 'SPECS/cri-o.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: 'c67b10debe9270164d2cbb0bad0a2a1aae12d019'
-      SOURCE_URL: 'https://github.com/gentoli/okd-os.git'
+      SOURCE_URL: 'https://github.com/Gentoli/okd-os-mirrors.git'
     timeout-minutes: 240
     container:
       image: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -313,7 +318,7 @@ jobs:
       SPEC: 'SPECS/cri-tools.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: 'e23c437aa1567888e97e78e9655110ca5b72241e'
-      SOURCE_URL: 'https://github.com/gentoli/okd-os.git'
+      SOURCE_URL: 'https://github.com/Gentoli/okd-os-mirrors.git'
     timeout-minutes: 240
     container:
       image: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
