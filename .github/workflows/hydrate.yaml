@@ -99,7 +99,7 @@ jobs:
           # shellcheck disable=SC2129
           echo "request=$upstream main $rev coreos/c9s" >> "$GITHUB_OUTPUT"
           echo "cosa=$cosa@$digest" >> "$GITHUB_OUTPUT"
-          echo "key=$(git hash-object .github/workflows/build-scos-base.yaml)" >> "$GITHUB_OUTPUT"
+          echo "key=$(cat .github/workflows/build-scos-base.yaml justfile scripts/just/scos-base.just | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   sync-coreos:
     if: inputs.mode != 'rpms'

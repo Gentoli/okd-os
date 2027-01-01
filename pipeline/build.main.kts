@@ -137,7 +137,8 @@ fun WorkflowBuilder.repository(): Job<*> {
     val assemble = job(id = "repository", runsOn = ubuntu, needs = rpms) {
         uses(action = checkout)
         if (route == "compose") uses(action = CustomAction("actions", "checkout", "v7",
-            inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
+            inputs = mapOf("repository" to forkRepo, "ref" to plan.getValue("OS_SHA"),
+                           "path" to "os", "persist-credentials" to "false")))
         uses(action = CustomAction("actions", "download-artifact", "v8",
             inputs = mapOf("pattern" to "rpm-*", "path" to "packages")))
         run(command = "sudo apt-get update && sudo apt-get install -y rpm createrepo-c")
@@ -160,7 +161,8 @@ fun WorkflowBuilder.candidate(id: String, deps: List<Job<*>>, inputs: Map<String
         if (id == "compose") {
             uses(action = download("repo"))
             uses(action = CustomAction("actions", "checkout", "v7",
-                inputs = mapOf("ref" to plan.getValue("OS_SHA"), "path" to "os", "persist-credentials" to "false")))
+                inputs = mapOf("repository" to forkRepo, "ref" to plan.getValue("OS_SHA"),
+                               "path" to "os", "persist-credentials" to "false")))
         }
         uses(action = setupJust())
         run(id = "push", command = "just image build $id", env = login)

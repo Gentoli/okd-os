@@ -166,6 +166,11 @@ echo "$GITHUB_SHA" """)
                     self.assertEqual(jobs["toolkit"]["steps"][-1]["run"], "just image build toolkit")
                     self.assertEqual(jobs["match"]["steps"][-1]["run"], "just check-kernel check")
                     self.assertEqual(jobs["promote"]["steps"][-1]["run"], "just promote run")
+                    for job_id in ("repository", "compose"):
+                        os_checkout, = [s["with"] for s in jobs[job_id]["steps"]
+                                        if s.get("with", {}).get("path") == "os"]
+                        self.assertEqual(os_checkout["repository"], "gentoli/okd-os-mirrors")
+                        self.assertEqual(os_checkout["ref"], FORK)
                     kola_commands = [s["run"] for s in jobs["kola"]["steps"] if "run" in s]
                     self.assertIn("just kola setup-host", kola_commands)
                     self.assertIn("just kola setup-workdir", kola_commands)

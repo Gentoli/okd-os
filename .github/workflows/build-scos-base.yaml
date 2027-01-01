@@ -88,6 +88,7 @@ jobs:
       - name: Checkout synchronized config (includes local patches)
         uses: actions/checkout@v7
         with:
+          repository: Gentoli/okd-os-mirrors
           ref: ${{ inputs.revision }}
           path: os/base/c9s/source
           submodules: recursive
