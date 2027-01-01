@@ -4,17 +4,22 @@
 
 name: 'OKD 4.22-c10s · reuse'
 on:
-  workflow_dispatch: {}
+  push:
+    branches:
+    - 'rendered/**'
 permissions:
   contents: 'read'
   packages: 'read'
+concurrency:
+  group: 'build-4.22-c10s'
+  cancel-in-progress: false
 env:
   TARGET: '4.22-c10s'
   OKD_VERSION: '4.22'
   STREAM: 'c10s'
   EL: '10'
   REPO_VERSION: '10.0'
-  MAIN_SHA: '9ce5ec19b80caef8f9a71bd556eb9893d0f4aeb4'
+  MAIN_SHA: '9b719ab90006ea7b0db477bfcd4eb1abe9e56cc8'
   STRATEGY: 'reuse'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $GITHUB_REF == "refs/tags/build/$TARGET/"* ]]
+[[ $GITHUB_REF == "refs/heads/rendered/$TARGET" ]]
 latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/rendered/$TARGET" --jq '.object.sha')
 [[ $latest == "$GITHUB_SHA" ]] || { echo 'Superseded plan' >&2; exit 1; }
 printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
