@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -315,6 +316,21 @@ echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
         conflict = commit("conflicting upstream change", "manifest-el9-shared.yaml")
         self.assertEqual(maintain("conflict", conflict), "resolved")
         self.assertEqual(git("rev-parse", "coreos/c9s"), old)
+
+    def test_rpm_query_fallback(self):
+        self.assertIn("%{PAYLOADDIGEST}", repository.QUERY)
+        self.assertIn("%{PAYLOADSHA256}", repository.RPM6_QUERY)
+        self.fixture("rpm", """
+if [[ $* == *PAYLOADDIGEST* ]]; then
+    echo 'error: incorrect format: unknown tag: "PAYLOADDIGEST"' >&2
+    exit 1
+fi
+echo 'cri-o 0 1 1.el9 x86_64 header digest'
+""")
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root}:{os.environ['PATH']}"}):
+            query, line = repository.query_rpm(self.root / "x.rpm")
+        self.assertEqual(query, repository.RPM6_QUERY)
+        self.assertEqual(line, "cri-o 0 1 1.el9 x86_64 header digest")
 
     def test_transaction_origin(self):
         (self.root / "expected").write_text("cri-o 0 1 1.el9 x86_64 header payload\n")

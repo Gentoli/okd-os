@@ -77,8 +77,12 @@ python3 "$project/scripts/repository.py"
 test -s repo/repodata/repomd.xml
 mapfile -t required < <(cut -d' ' -f1 repo/expected)
 rpm --dbpath "$tmp/db" -i --justdb --nodeps --noscripts repo/*.rpm
+query=$(cat repo/query)
+if ! rpm --querytags | grep -qx PAYLOADDIGEST; then
+    query=${query/PAYLOADDIGEST/PAYLOADSHA256}
+fi
 inventory() {
-    rpm --dbpath "$tmp/db" -q --qf "$(cat repo/query)" "${required[@]}" > installed
+    rpm --dbpath "$tmp/db" -q --qf "$query" "${required[@]}" > installed
 }
 inventory
 diff -u repo/expected installed

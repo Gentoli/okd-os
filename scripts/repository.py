@@ -6,8 +6,22 @@ import re
 import shutil
 import subprocess
 
-QUERY = "%{NAME} %{EPOCHNUM} %{VERSION} %{RELEASE} %{ARCH} %{SHA1HEADER} %{PAYLOADDIGEST}\\n"
+BASE_QUERY = "%{NAME} %{EPOCHNUM} %{VERSION} %{RELEASE} %{ARCH} %{SHA1HEADER} "
+QUERY = BASE_QUERY + "%{PAYLOADDIGEST}\\n"
+RPM6_QUERY = BASE_QUERY + "%{PAYLOADSHA256}\\n"
 SIG = {"cri-o", "cri-tools", "conmon-rs"}
+
+
+def query_rpm(path, query=None):
+    candidates = (QUERY, RPM6_QUERY) if query is None else (query,)
+    for candidate in candidates:
+        result = subprocess.run(
+            ["rpm", "-qp", "--qf", candidate, str(path)],
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            return candidate, result.stdout.strip()
+    raise RuntimeError(result.stderr.strip() or f"rpm query failed for {path}")
 
 
 def policy(names, source):
@@ -35,8 +49,9 @@ def assemble():
     repo.mkdir()
     required = SIG | {"openshift-clients", "openshift-kubelet"} | set(os.environ["PROVIDERS"].split())
     inventory = {}
+    query = None
     for path in sorted(Path("packages").rglob("*.rpm")):
-        line = subprocess.check_output(["rpm", "-qp", "--qf", QUERY, path], text=True).strip()
+        query, line = query_rpm(path, query)
         name, _, _, _, arch, header, payload = line.split()
         if arch not in {"x86_64", "noarch"} or "-debuginfo" in name or "-debugsource" in name:
             continue
