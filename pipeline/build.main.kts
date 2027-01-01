@@ -5,7 +5,7 @@
 
 import io.github.typesafegithub.workflows.domain.*
 import io.github.typesafegithub.workflows.domain.actions.*
-import io.github.typesafegithub.workflows.domain.triggers.WorkflowDispatch
+import io.github.typesafegithub.workflows.domain.triggers.Push
 import io.github.typesafegithub.workflows.dsl.*
 import io.github.typesafegithub.workflows.yaml.ConsistencyCheckJobConfig
 import java.nio.file.Path
@@ -24,6 +24,7 @@ require(route != "compose" || target.canCompose)
 val needsImages = route != "rpms"
 val owner = required("GITHUB_REPOSITORY").lowercase()
 require(owner.matches(Regex("[a-z0-9_.-]+/[a-z0-9_.-]+")))
+val forkRepo = MIRROR_REPO.lowercase()
 val source = sha(required("GITHUB_SHA"))
 val registry = "ghcr.io/${owner.substringBefore('/')}"
 val plan = buildMap {
@@ -83,7 +84,7 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
     val env = mutableMapOf("COMPONENT" to name, "SOURCE_SHA" to revision, "SPEC" to spec,
                            "GOTOOLCHAIN" to "auto")
     if (maintained) env["SOURCE_BASE"] = sha(pins.getValue("${id}_UPSTREAM"))
-    if (builder == Builder.SIG) env["SOURCE_URL"] = if (maintained) "https://github.com/$owner.git" else MIRROR_URL
+    if (builder == Builder.SIG) env["SOURCE_URL"] = MIRROR_URL
     if (builder == Builder.OC) {
         // Shallow checkouts have no release tags. Standalone RPM runs have no payload.
         val version = plan["RELEASE_TAG"]?.substringBefore('-') ?: "${target.version}.0"
@@ -98,7 +99,7 @@ fun WorkflowBuilder.packageJob(rpm: Rpm): Job<*> {
             run(command = "bash scripts/sig.sh")
         } else {
             uses(action = CustomAction("actions", "checkout", "v7", inputs = mapOf(
-                "repository" to (if (maintained) owner else MIRROR_REPO.lowercase()), "ref" to revision,
+                "repository" to forkRepo, "ref" to revision,
                 "path" to "source", "persist-credentials" to "false")))
             run(command = "git config --global --add safe.directory \"\$GITHUB_WORKSPACE/source\"")
             val tools = if (builder == Builder.KUBERNETES) " createrepo_c" else ""
@@ -199,8 +200,9 @@ fun WorkflowBuilder.overlays(base: Job<Candidate>?) {
     }
 }
 
-workflow(name = "OKD ${target.key} · $route", on = listOf(WorkflowDispatch()),
+workflow(name = "OKD ${target.key} · $route", on = listOf(Push(branches = listOf("rendered/**"))),
     targetFileName = "build.yaml", gitRootDir = Path.of(required("RENDER_DIR")).toAbsolutePath(),
+    concurrency = Concurrency("build-${target.key}", cancelInProgress = false),
     permissions = read, env = plan, consistencyCheckJobConfig = ConsistencyCheckJobConfig.Disabled) {
     when (route) {
         "kola" -> kola(image(pins.getValue("TEST_NODE")), emptyList())

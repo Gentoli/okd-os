@@ -29,10 +29,10 @@ flowchart TD
         CLI --> Render
         Provider --> Render
         RPM --> Render
-        Render --> Commit[Commit rendered branch and tag]
+        Render --> Commit[Commit rendered branch]
     end
-    subgraph run["build.yaml · native Actions run at build tag"]
-        Commit -->|workflow_dispatch| Build[Execute the selected graph]
+    subgraph run["build.yaml · native Actions run on rendered branch"]
+        Commit -->|push| Build[Execute the selected graph]
     end
 ```
 
@@ -47,22 +47,22 @@ VM are shared prerequisites. Target-specific failures are isolated by
 
 | Ref | Contents and update rule |
 | --- | --- |
-| Default branch | Reviewed Kotlin and scripts, hydration workflows and a dispatch entry at `.github/workflows/build.yaml`. |
-| `coreos/c9s` | Local patch stack on `coreos/rhel-coreos-config:main`. The checked-out fork includes the SCOS patch. |
-| `okd/os-4.20`, `okd/os-4.22` | EL9 repository selection and DNF history retention on `openshift/os:release-*`. Synced only for composition. |
-| `rpms/oc-4.20`, `rpms/oc-4.22` | Drop the goversioninfo RPM dependency from `openshift/oc:release-*`. The build installs the pinned Go tool. |
-| `rpms/crio-credential-provider-4.22` | Add the `ose-crio-credential-provider` capability required by the OS to `openshift/crio-credential-provider:release-4.22`. |
-| `rpms/<project>-el9-<version>` | Compatibility patches on a Cloud SIG fallback. Exact and shared sources are pinned directly. |
-| `source/<fork>/<sha>` | Retention tag for each consumed fork commit, including commits later rebased away. |
-| `rendered/<target>` | Independent linear history of generated workflows and the exact runtime files they use. Manual runs use `rendered/rpms-<target>` or `rendered/kola-<target>`. |
-| `build/<target>/<sha>` | Tag for dispatch and retry. Manual targets use the same prefixes as their rendered branches. |
+| Default branch | Reviewed Kotlin and scripts, hydration workflows and the default-branch workflow placeholder at `.github/workflows/build.yaml`. |
+| `rendered/<target>` | Independent linear history of generated workflows and the exact runtime files they use. Manual runs use `rendered/rpms-<target>` or `rendered/kola-<target>`. A push to the branch triggers the workflow. |
+| Fork branches | `coreos/c9s`, `okd/os-*`, `rpms/*` live in `Gentoli/okd-os-mirrors`; signed patch stacks are maintained there. |
+| `source/<fork>/<sha>` | Retention tag in `Gentoli/okd-os-mirrors` for each consumed fork commit. |
+| `upstream/<owner>/<repo>/<branch>` | Refreshed upstream snapshots in `Gentoli/okd-os-mirrors`. |
+| `staging/<run>-<attempt>/<target>` | Temporary signing refs in `Gentoli/okd-os-mirrors`, deleted after publish or next hydration. |
 
 [`pipeline/targets.kts`](pipeline/targets.kts) declares build targets, fork
 rules, upstream URLs and branches, allowed patch paths, and Cloud SIG
 exact/shared/fallback branch rules. Before resolution, the `mirrors` job
 refreshes every fixed upstream branch into `Gentoli/okd-os-mirrors` under
 `upstream/<owner>/<repo>/<branch>`; resolution and builds read those pinned
-mirror refs. Fork branches and source tags stay in this repository.
+mirror refs. Fork branches and source retention tags live in
+`Gentoli/okd-os-mirrors`; see
+[`docs/retention-ref.md`](docs/retention-ref.md) for the ownership, retention,
+and cleanup policy.
 `pipeline/resolve.main.kts` passes each non-CoreOS fork rule to
 `sync-fork.yaml`, which gives it to `scripts/sync.py`. The `coreos/c9s` mapping
 remains hardcoded in the hydration shell and sync fallback.
@@ -185,12 +185,11 @@ commit. A new hydration resolves upstream again.
 2. Install a GitHub App with Contents and Workflows write access to this
    repository and `Gentoli/okd-os-mirrors` (with Actions disabled on the mirror
    repository). Configure the repository variable `MAINTENANCE_APP_ID` and the
-   secret `MAINTENANCE_APP_PRIVATE_KEY`. The app token updates mirror refs and
-   publishes fork and rendered refs. The workflow token's `actions: write`
-   permission dispatches tags, and the read-only workflow token is passed to
-   Copilot CLI as `COPILOT_GITHUB_TOKEN`. Restrict writes to `rendered/*` and
-   protect `build/**` and `source/**` against edits and deletion. Allow GHCR
-   package access for the repository token.
+   secret `MAINTENANCE_APP_PRIVATE_KEY`. The app token updates mirror/fork
+   refs and pushes `rendered/*` branches; the read-only workflow token is
+   passed to Copilot CLI as `COPILOT_GITHUB_TOKEN`. Protect rendered branches
+   against manual/force edits and `source/**` tags against deletion. Allow
+   GHCR package access for the repository token.
 3. Use Linux runners with Podman. COSA and Kola require KVM and FUSE.
    Run `mode=rpms` for package-only testing. For `mode=kola`, select one target
    and supply a GHCR node pullspec pinned by digest. Kola compares it with

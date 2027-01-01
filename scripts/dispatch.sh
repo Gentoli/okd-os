@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-dispatch_token=${DISPATCH_TOKEN:-${GH_TOKEN:-}}
 gh auth setup-git
 key=$TARGET
 if [[ $BUILD_MODE != release ]]; then key="$BUILD_MODE-$TARGET"; fi
@@ -13,10 +12,9 @@ elif [[ $? != 2 ]]; then
     exit 1
 fi
 # Don't let an old scan replace a newer graph after a slow rebase.
-current=$(GH_TOKEN="$dispatch_token" gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
+current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
 [[ $current == "$GITHUB_SHA" ]] || { echo "Default branch advanced. Hydrate again." >&2; exit 1; }
 commit=$(bash scripts/stage.sh "$parent")
-tag="build/$key/$commit"
 if [[ $commit == "$parent" && $FORCE != true && $BUILD_MODE == release ]]; then
     sudo apt-get update && sudo apt-get install -y skopeo
     printf '%s' "$REGISTRY_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -31,6 +29,10 @@ if [[ $commit == "$parent" && $FORCE != true && $BUILD_MODE == release ]]; then
         exit 0
     fi
 fi
-git push --atomic --force-with-lease="$branch:$parent" origin "$commit:$branch" "$commit:refs/tags/$tag"
-GH_TOKEN="$dispatch_token" gh workflow run build.yaml --ref "$tag"
-echo "Dispatched [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$commit)" >> "$GITHUB_STEP_SUMMARY"
+if [[ $commit == "$parent" ]]; then
+    tree=$(git rev-parse "$commit^{tree}")
+    commit=$(git -c user.name='OKD pipeline' -c user.email='okd-os@users.noreply.github.com' \
+        commit-tree "$tree" -p "$parent" -m "Hydrate $TARGET from $GITHUB_SHA")
+fi
+git push origin "$commit:$branch"
+echo "Pushed rendered/$key at [$commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$commit)" >> "$GITHUB_STEP_SUMMARY"

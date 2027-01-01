@@ -93,6 +93,63 @@ try {
         }
         println("Updated: ${source.ref} ${old ?: "(new)"} -> $sha")
     }
+
+    val legacyUrl = System.getenv("LEGACY_REPO_URL")?.takeIf { it.isNotBlank() }
+    if (legacyUrl != null) {
+        fun remoteRefs(url: String, vararg patterns: String): List<Pair<String, String>> {
+            val result = runCommand("git", "ls-remote", url, *patterns)
+            if (result.status != 0) fail("Failed to query $url: ${result.output}")
+            return result.output.lineSequence()
+                .filter { it.isNotBlank() }
+                .map { line ->
+                    val parts = line.split('\t', limit = 2)
+                    parts[0] to parts[1]
+                }
+                .toList()
+        }
+        fun mirrorOld(ref: String): String? {
+            val result = runCommand("git", "ls-remote", "--exit-code", mirrorUrl, ref)
+            return when (result.status) {
+                0 -> result.output.lineSequence().firstOrNull()?.substringBefore('\t')
+                    ?: fail("No mirror commit returned for $ref")
+                2 -> null
+                else -> fail("Failed to query mirror: $ref (${result.status})\n${result.output}")
+            }
+        }
+
+        val legacyBranches = remoteRefs(
+            legacyUrl, "refs/heads/coreos/*", "refs/heads/okd/*", "refs/heads/rpms/*"
+        )
+        legacyBranches.forEachIndexed { index, (sha, ref) ->
+            val branch = ref.removePrefix("refs/heads/")
+            checkCommand("git", "fetch", "--no-tags", "--force", legacyUrl,
+                "+$ref:refs/legacy/$index", cwd = work)
+            val old = mirrorOld(ref)
+            if (old == null) {
+                checkCommand("git", "push", mirrorUrl, "$sha:$ref", cwd = work)
+            } else if (old != sha) {
+                checkCommand("git", "push", "--force-with-lease=$ref:$old", mirrorUrl,
+                    "$sha:$ref", cwd = work)
+            }
+            println("Migrated fork branch: $branch $sha")
+            checkCommand("git", "push", legacyUrl, "--delete", ref, cwd = work)
+        }
+        val legacyTags = remoteRefs(legacyUrl, "refs/tags/source/*")
+        if (legacyTags.isNotEmpty()) {
+            checkCommand("git", "fetch", "--no-tags", "--force", legacyUrl,
+                "+refs/tags/source/*:refs/tags/source/*", cwd = work)
+        }
+        legacyTags.forEach { (sha, ref) ->
+            val old = mirrorOld(ref)
+            if (old == null) {
+                checkCommand("git", "push", mirrorUrl, "$ref:$ref", cwd = work)
+            } else if (old != sha) {
+                fail("Mirror source tag differs: $ref mirror=$old legacy=$sha")
+            }
+            println("Migrated source tag: $ref $sha")
+            checkCommand("git", "push", legacyUrl, "--delete", ref, cwd = work)
+        }
+    }
 } finally {
     work.deleteRecursively()
 }

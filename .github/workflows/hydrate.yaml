@@ -62,6 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MIRROR_URL: https://github.com/Gentoli/okd-os-mirrors.git
+          LEGACY_REPO_URL: https://github.com/${{ github.repository }}.git
           COREOS_URL: https://github.com/coreos/rhel-coreos-config.git
           COREOS_BRANCH: main
         run: kotlinr pipeline/mirrors.main.kts
@@ -134,7 +135,6 @@ jobs:
         target: [4.20-c9s, 4.22-c9s, 4.22-c10s]
     uses: ./.github/workflows/target.yaml
     permissions:
-      actions: write
       contents: read
       copilot-requests: write
       packages: read

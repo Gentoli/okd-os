@@ -28,7 +28,8 @@ concurrency:
 env:
   REQUEST: ${{ inputs.request }}
   RULE: ${{ inputs.rule }}
-  FORK_URL: https://github.com/${{ github.repository }}.git
+  FORK_REPOSITORY: Gentoli/okd-os-mirrors
+  FORK_URL: https://github.com/Gentoli/okd-os-mirrors.git
 
 jobs:
   sync:
@@ -64,6 +65,10 @@ jobs:
         with:
           app-id: ${{ vars.MAINTENANCE_APP_ID }}
           private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            okd-os
+            okd-os-mirrors
       - id: verify
         env:
           EXPECTED_OLD: ${{ steps.prepare.outputs.old }}
@@ -85,7 +90,7 @@ jobs:
         uses: pgaskin/push-signed-commits@v1.3.0
         with:
           path: ${{ steps.verify.outputs.work }}
-          repository: ${{ github.repository }}
+          repository: Gentoli/okd-os-mirrors
           branch: ${{ steps.verify.outputs.stage }}
           revision: ${{ steps.verify.outputs.base }}..${{ steps.verify.outputs.head }}
           github-token: ${{ steps.app.outputs.token }}

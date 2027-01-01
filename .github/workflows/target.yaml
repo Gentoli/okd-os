@@ -132,7 +132,6 @@ jobs:
       group: render-${{ inputs.mode }}-${{ inputs.target }}
       cancel-in-progress: false
     permissions:
-      actions: write
       contents: read
       packages: read
     steps:
@@ -153,6 +152,5 @@ jobs:
           BUILD_MODE: ${{ inputs.mode }}
           FORCE: ${{ inputs.force }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          DISPATCH_TOKEN: ${{ github.token }}
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/dispatch.sh

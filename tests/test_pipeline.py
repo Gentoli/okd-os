@@ -100,7 +100,7 @@ echo "$GITHUB_SHA" """)
             self.assertEqual(job["env"]["SPEC"], spec)
             source, = [s["with"] for s in job["steps"] if s.get("with", {}).get("path") == "source"]
             maintained = name in {"oc", "crio-credential-provider"}
-            self.assertEqual(source["repository"], "gentoli/okd-os" if maintained else "gentoli/okd-os-mirrors")
+            self.assertEqual(source["repository"], "gentoli/okd-os-mirrors")
             self.assertEqual(source["ref"], FORK if maintained else REV)
             self.assertEqual(source["ref"], job["env"]["SOURCE_SHA"])
             if maintained:
@@ -134,6 +134,14 @@ echo "$GITHUB_SHA" """)
                         self.assertEqual(outputs[f"{key}_lock"], f"{key}-4.22-c9s")
                         self.assertEqual(outputs[f"{key}_result"], f"4.22-c9s-{key}")
                 jobs = self.render(target)
+                if target == "4.22-c9s":
+                    document = yaml.safe_load(self.workflow.read_text())
+                    triggers = document.get("on", document.get(True))
+                    self.assertIn("push", triggers)
+                    self.assertEqual(triggers["push"]["branches"], ["rendered/**"])
+                    self.assertNotIn("workflow_dispatch", triggers)
+                    self.assertEqual(document["concurrency"]["group"], f"build-{target}")
+                    self.assertIs(document["concurrency"]["cancel-in-progress"], False)
                 rpm = {job for job in jobs if job.startswith("rpm-")}
                 self.assertEqual(len(rpm), count)
                 self.assertEqual(set(jobs["promote"]["needs"]), {"node", "toolkit", "kola", "match"})
@@ -510,11 +518,10 @@ esac
         self.assertEqual(run("git", "show", f"{second}:.github/workflows/build.yaml", cwd=self.root), "two")
 
         # Exercise the complete publish path against a local bare remote. Only
-        # the GitHub API and the final workflow-dispatch request are simulated.
+        # the GitHub API is simulated; dispatch is a plain branch push.
         self.fixture("gh", """case "$1" in
     auth) exit 0 ;;
     api) echo "$GITHUB_SHA" ;;
-    workflow) echo "$*" >> dispatches ;;
     *) exit 1 ;;
 esac""")
         env.update(PATH=f"{self.root}:{os.environ['PATH']}", GIT_ALLOW_PROTOCOL="file",
@@ -528,10 +535,12 @@ esac""")
             run("bash", "scripts/dispatch.sh", cwd=self.root, env=env)
         remote = self.root / "remote"
         tip = run("git", "rev-parse", "refs/heads/rendered/4.22-c9s", cwd=remote)
-        self.assertEqual(run("git", "rev-list", "--count", tip, cwd=remote), "2")
-        self.assertEqual(run("git", "rev-parse", f"refs/tags/build/4.22-c9s/{tip}", cwd=remote), tip)
-        self.assertEqual((self.root / "dispatches").read_text().splitlines()[-1],
-                         f"workflow run build.yaml --ref build/4.22-c9s/{tip}")
+        self.assertEqual(run("git", "rev-list", "--count", tip, cwd=remote), "3")
+        parent = run("git", "rev-parse", f"{tip}^", cwd=remote)
+        self.assertEqual(run("git", "rev-parse", f"{tip}^{{tree}}", cwd=remote),
+                         run("git", "rev-parse", f"{parent}^{{tree}}", cwd=remote))
+        self.assertEqual(run("git", "tag", "--list", cwd=remote), "")
+        self.assertIn("Pushed rendered/4.22-c9s", (self.root / "summary").read_text())
 
 
 if __name__ == "__main__":
