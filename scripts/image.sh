@@ -38,8 +38,12 @@ if [[ $kind == compose ]]; then
     kernel=$(podman run --rm --entrypoint rpm "$repository:$tag" -q --qf '%{VERSION}-%{RELEASE}' kernel-core)
 else
     kernel=${KERNEL:-${COMPOSED_KERNEL:?missing kernel}}
-    replace=true
-    [[ -n ${KERNEL:-} ]] || replace=false
+    replace=false
+    if [[ -n ${KERNEL:-} && ${KERNEL:-} != "${COMPOSED_KERNEL:-}" ]]; then
+        # Reuse builds replace the upstream kernel; compose builds only
+        # override it when the pinned kernel differs from the composed one.
+        replace=true
+    fi
     file=Dockerfile
     if [[ $kind == toolkit ]]; then
         repository="$REGISTRY/driver-toolkit"
