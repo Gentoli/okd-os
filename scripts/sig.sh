@@ -27,7 +27,8 @@ EOF
 source_dir="$GITHUB_WORKSPACE/source/$SIG_PROJECT"
 git init -q "$source_dir"
 git -C "$source_dir" fetch --depth=1 "$SOURCE_URL" "$SOURCE_SHA"
-git -C "$source_dir" checkout -q --detach "$SOURCE_SHA"
+# centpkg-sig (rpkg) requires HEAD to name a local branch.
+git -C "$source_dir" checkout -q -b "c${OS_VERSION}s-sig-${SIG_PROJECT}" "$SOURCE_SHA"
 cd "$source_dir"
 centpkg-sig --name "$SIG_PROJECT" --namespace rpms sources
 if [ ! -f "$SPEC" ] || [ ! -f sources ]; then
@@ -35,6 +36,8 @@ if [ ! -f "$SPEC" ] || [ ! -f sources ]; then
   exit 1
 fi
 topdir="$GITHUB_WORKSPACE/rpmbuild"
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
 mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 while IFS= read -r filename; do
   source_file="$filename"
@@ -51,6 +54,10 @@ if [ -d SOURCES ]; then
   cp -a SOURCES/. "$topdir/SOURCES/"
 fi
 dnf builddep -y "$SPEC"
+# Keep Go's VCS stamping away from the outer workspace checkout by building
+# outside it and disabling stamping for specs that preserve GOFLAGS.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
 rpmbuild -bb "$SPEC" \
   --define "_topdir $topdir" \
+  --define "_builddir $build_dir" \
   --define "_sourcedir $topdir/SOURCES"

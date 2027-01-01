@@ -7,6 +7,20 @@ ARG VERSION="6.12.0-250.el10"
 ARG REPLACE_KERNEL=true
 
 RUN set -eux; \
+    if [ -f /usr/lib/tmpfiles.d/openshift.conf ] && \
+        grep -q '^L /opt/cni - - - - \.\./\.\./usr/lib/opt/cni$' \
+            /usr/lib/tmpfiles.d/openshift.conf; then \
+        sed -i 's|^L /opt/cni - - - - \.\./\.\./usr/lib/opt/cni$|L /opt/cni - - - - ../../var/lib/cni|' \
+            /usr/lib/tmpfiles.d/openshift.conf; \
+    fi; \
+    if [ ! -e /etc/containers/policy.json ] && \
+        [ -f /usr/share/containers/policy.json ]; then \
+        install -d /usr/lib/tmpfiles.d; \
+        printf '%s\n' \
+            'd /etc/containers 0755 root root - -' \
+            'L /etc/containers/policy.json - - - - ../../usr/share/containers/policy.json' \
+            >> /usr/lib/tmpfiles.d/openshift.conf; \
+    fi; \
     if [ "$REPLACE_KERNEL" = true ]; then \
         baseos="https://mirror.stream.centos.org/${STREAM_MAJOR}-stream/BaseOS/x86_64/os/Packages"; \
         curl -fsSLo /tmp/kernel-$VERSION.x86_64.rpm "$baseos/kernel-$VERSION.x86_64.rpm"; \
