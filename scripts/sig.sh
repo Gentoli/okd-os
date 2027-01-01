@@ -52,6 +52,9 @@ if [ -d SOURCES ]; then
   cp -a SOURCES/. "$topdir/SOURCES/"
 fi
 dnf builddep -y "$SPEC"
+# rpmbuild extracts Go sources below the outer workspace checkout. Disable
+# automatic VCS stamping so it does not inspect that unrelated repository.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
 rpmbuild -bb "$SPEC" \
   --define "_topdir $topdir" \
   --define "_sourcedir $topdir/SOURCES"
