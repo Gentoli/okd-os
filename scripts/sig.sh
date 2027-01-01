@@ -27,7 +27,8 @@ EOF
 source_dir="$GITHUB_WORKSPACE/source/$SIG_PROJECT"
 git init -q "$source_dir"
 git -C "$source_dir" fetch --depth=1 "$SOURCE_URL" "$SOURCE_SHA"
-git -C "$source_dir" checkout -q --detach "$SOURCE_SHA"
+# centpkg-sig (rpkg) requires HEAD to name a local branch.
+git -C "$source_dir" checkout -q -b "c${OS_VERSION}s-sig-${SIG_PROJECT}" "$SOURCE_SHA"
 cd "$source_dir"
 centpkg-sig --name "$SIG_PROJECT" --namespace rpms sources
 if [ ! -f "$SPEC" ] || [ ! -f sources ]; then

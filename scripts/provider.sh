@@ -8,6 +8,11 @@ read -r name version source < <(rpmspec -q --srpm --qf '%{NAME} %{VERSION} %{SOU
 [[ $name == "$COMPONENT" && $source == "$name.tar.gz" ]]
 git archive --prefix="$name-$version/" --format=tar.gz -o "$topdir/SOURCES/$source" HEAD
 
+# rpmbuild extracts sources below the outer workspace checkout. Go's automatic
+# VCS stamping would inspect that unrelated repository and fail (or record the
+# wrong revision), so build with explicit version metadata only.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+
 # The provider specs add the leading v themselves.
 rpmbuild -bb "$SPEC" --define "_topdir $topdir" \
   --define "commit $SOURCE_SHA" --define "build_ldflags %{nil}" \
