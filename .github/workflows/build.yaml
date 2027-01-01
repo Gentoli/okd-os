@@ -19,7 +19,7 @@ env:
   STREAM: 'c9s'
   EL: '9'
   REPO_VERSION: '9.8'
-  MAIN_SHA: '9b719ab90006ea7b0db477bfcd4eb1abe9e56cc8'
+  MAIN_SHA: '47c7c4728d02c9f308cd59669d0c5e3e5016f19b'
   STRATEGY: 'compose'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -27,10 +27,10 @@ env:
   RELEASE_TAG: '4.22.0-okd-scos.10'
   RELEASE_SHA: '389a9fb6dcf1092eeeba6a0c6de2f2d10d7c8a8c'
   KOLA_SHA: 'bf8202686c7e9e9b648ac8fb0d2faec84698d130'
-  VM: 'ghcr.io/gentoli/scos-base@sha256:1caa6d8afd6ae5262ff27dfae4cba72c4610e09620afc7c1728053bc3d47d53d'
+  VM: 'ghcr.io/gentoli/scos-base@sha256:d13d344b8bee9be3290bd58720c92f32aa2477d64a14e7b93c0c072efff63ece'
   COSA: 'quay.io/coreos-assembler/coreos-assembler@sha256:e508aefc97999ce141470feb2fc2e850a547fd5e5ca1adf28409a4d25830f96b'
   UPSTREAM: 'quay.io/okd/scos-content@sha256:5835f6fe42d28f10c2f13c3174b18aa8717a2a4692b2d4380d64a4f0a4ff7f1f'
-  BASE: 'ghcr.io/gentoli/scos-base@sha256:8f51e4bf468564b5942b673feee79f4679ce8d8f802ad5bfeaee531b3244268e'
+  BASE: 'ghcr.io/gentoli/scos-base@sha256:10516ec228461f1ced3bbebaba2675089a0c35d2bab8acc4f3263cb4a15b343d'
   OS_SHA: '05f6a8de47aa8572bdb84a0e4e11d00b82fda0f1'
   KERNEL: '5.14.0-775.el9'
 jobs:
@@ -153,8 +153,12 @@ jobs:
         dnf install -y rpm-build gcc gcc-c++ make golang
         dnf builddep -y source/ecr-credential-provider.spec
     - id: 'step-5'
-      run: 'cd source && bash ../scripts/provider.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-6'
+      run: 'cd source && just --justfile ../justfile provider build'
+    - id: 'step-7'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-ecr-credential-provider'
@@ -193,8 +197,12 @@ jobs:
         dnf install -y rpm-build gcc gcc-c++ make golang
         dnf builddep -y source/acr-credential-provider.spec
     - id: 'step-5'
-      run: 'cd source && bash ../scripts/provider.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-6'
+      run: 'cd source && just --justfile ../justfile provider build'
+    - id: 'step-7'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-acr-credential-provider'
@@ -233,8 +241,12 @@ jobs:
         dnf install -y rpm-build gcc gcc-c++ make golang
         dnf builddep -y source/gcr-credential-provider.spec
     - id: 'step-5'
-      run: 'cd source && bash ../scripts/provider.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-6'
+      run: 'cd source && just --justfile ../justfile provider build'
+    - id: 'step-7'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-gcr-credential-provider'
@@ -274,8 +286,12 @@ jobs:
         dnf install -y rpm-build gcc gcc-c++ make golang
         dnf builddep -y source/crio-credential-provider.spec
     - id: 'step-5'
-      run: 'cd source && bash ../scripts/provider.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-6'
+      run: 'cd source && just --justfile ../justfile provider build'
+    - id: 'step-7'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-crio-credential-provider'
@@ -302,8 +318,12 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-2'
-      run: 'bash scripts/sig.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-3'
+      run: 'just sig build'
+    - id: 'step-4'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-cri-o'
@@ -330,8 +350,12 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-2'
-      run: 'bash scripts/sig.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-3'
+      run: 'just sig build'
+    - id: 'step-4'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-cri-tools'
@@ -357,8 +381,12 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-2'
-      run: 'bash scripts/sig.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-3'
+      run: 'just sig build'
+    - id: 'step-4'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-conmon-rs'
@@ -385,6 +413,7 @@ jobs:
     - id: 'step-1'
       uses: 'actions/checkout@v7'
       with:
+        repository: 'gentoli/okd-os-mirrors'
         ref: '05f6a8de47aa8572bdb84a0e4e11d00b82fda0f1'
         path: 'os'
         persist-credentials: 'false'
@@ -425,8 +454,12 @@ jobs:
         name: 'repo'
         path: 'repo'
     - id: 'step-3'
-      run: 'bash scripts/install.sh'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-4'
+      run: 'just install run'
+    - id: 'step-5'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-report'
@@ -456,14 +489,19 @@ jobs:
     - id: 'step-2'
       uses: 'actions/checkout@v7'
       with:
+        repository: 'gentoli/okd-os-mirrors'
         ref: '05f6a8de47aa8572bdb84a0e4e11d00b82fda0f1'
         path: 'os'
         persist-credentials: 'false'
+    - id: 'step-3'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'push'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/image.sh compose'
-    - id: 'step-4'
+      run: 'just image build compose'
+    - id: 'step-5'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'composition'
@@ -488,10 +526,14 @@ jobs:
       uses: 'actions/checkout@v7'
       with:
         persist-credentials: 'false'
+    - id: 'step-1'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'push'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/image.sh node'
+      run: 'just image build node'
   toolkit:
     runs-on: 'ubuntu-latest'
     permissions:
@@ -510,10 +552,14 @@ jobs:
       uses: 'actions/checkout@v7'
       with:
         persist-credentials: 'false'
+    - id: 'step-1'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'push'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/image.sh toolkit'
+      run: 'just image build toolkit'
   match:
     runs-on: 'ubuntu-latest'
     needs:
@@ -528,9 +574,13 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-1'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
+    - id: 'step-2'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/check-kernel.sh'
+      run: 'just check-kernel check'
   kola:
     runs-on: 'ubuntu-latest'
     needs:
@@ -556,10 +606,28 @@ jobs:
         path: 'openshift-os'
         persist-credentials: 'false'
     - id: 'step-2'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
+    - id: 'step-3'
+      run: 'just kola setup-host'
+    - id: 'step-4'
+      run: 'just kola setup-workdir'
+    - id: 'step-5'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/kola.sh'
-    - id: 'step-3'
+      run: 'just kola login'
+    - id: 'step-6'
+      run: 'just kola fetch-oci okd'
+    - id: 'step-7'
+      run: 'just kola fetch-oci upstream'
+    - id: 'step-8'
+      run: 'just kola fetch-vm'
+    - id: 'step-9'
+      run: 'just kola run okd'
+    - id: 'step-10'
+      run: 'just kola run upstream || echo ''::warning::Kola tests failed for the upstream comparison image.'''
+    - id: 'step-11'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'kola-results'
@@ -589,8 +657,12 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-1'
-      run: 'sudo apt-get update && sudo apt-get install -y skopeo'
+      uses: 'extractions/setup-just@v4'
+      with:
+        just-version: '1.60.0'
     - id: 'step-2'
+      run: 'sudo apt-get update && sudo apt-get install -y skopeo'
+    - id: 'step-3'
       env:
         GH_TOKEN: '${{ github.token }}'
-      run: 'bash scripts/promote.sh'
+      run: 'just promote run'
