@@ -67,7 +67,6 @@ jobs:
           private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: |
-            okd-os
             okd-os-mirrors
       - id: verify
         env:

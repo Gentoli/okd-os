@@ -63,7 +63,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MIRROR_URL: https://github.com/Gentoli/okd-os-mirrors.git
-          LEGACY_REPO_URL: https://github.com/${{ github.repository }}.git
           COREOS_URL: https://github.com/coreos/rhel-coreos-config.git
           COREOS_BRANCH: main
         run: kotlinr pipeline/mirrors.main.kts
