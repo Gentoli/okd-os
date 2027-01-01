@@ -19,7 +19,8 @@ def query_rpm(path, query=None):
             ["rpm", "-qp", "--qf", candidate, str(path)],
             capture_output=True, text=True,
         )
-        if result.returncode == 0:
+        # RPM 6 reports an unknown --qf tag on stderr but may still exit 0.
+        if result.returncode == 0 and len(result.stdout.split()) == 7:
             return candidate, result.stdout.strip()
     raise RuntimeError(result.stderr.strip() or f"rpm query failed for {path}")
 

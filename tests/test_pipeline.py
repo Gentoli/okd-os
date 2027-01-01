@@ -323,7 +323,7 @@ echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
         self.fixture("rpm", """
 if [[ $* == *PAYLOADDIGEST* ]]; then
     echo 'error: incorrect format: unknown tag: "PAYLOADDIGEST"' >&2
-    exit 1
+    exit 0
 fi
 echo 'cri-o 0 1 1.el9 x86_64 header digest'
 """)
