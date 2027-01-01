@@ -4,6 +4,9 @@
 
 name: 'OKD 4.22-c9s · compose'
 on:
+  push:
+    branches:
+      - 'wf/compose-cycle'
   workflow_dispatch: {}
 permissions:
   contents: 'read'
