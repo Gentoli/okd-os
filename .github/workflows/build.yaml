@@ -11,15 +11,13 @@ permissions:
   contents: 'read'
   packages: 'read'
 concurrency:
-  group: 'build-4.22-c10s'
+  group: 'build-${{ github.ref_name }}'
   cancel-in-progress: false
 env:
   TARGET: '4.22-c10s'
   OKD_VERSION: '4.22'
   STREAM: 'c10s'
   EL: '10'
-  REPO_VERSION: '10.0'
-  MAIN_SHA: '47c7c4728d02c9f308cd59669d0c5e3e5016f19b'
   STRATEGY: 'reuse'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01'
@@ -27,8 +25,8 @@ env:
   RELEASE_TAG: '4.22.0-okd-scos.10'
   RELEASE_SHA: '389a9fb6dcf1092eeeba6a0c6de2f2d10d7c8a8c'
   KOLA_SHA: 'bf8202686c7e9e9b648ac8fb0d2faec84698d130'
-  VM: 'ghcr.io/gentoli/scos-base@sha256:d13d344b8bee9be3290bd58720c92f32aa2477d64a14e7b93c0c072efff63ece'
-  COSA: 'quay.io/coreos-assembler/coreos-assembler@sha256:e508aefc97999ce141470feb2fc2e850a547fd5e5ca1adf28409a4d25830f96b'
+  VM: 'ghcr.io/gentoli/scos-base@sha256:f71088b0004a5680c6be2e31ab6e756cf3d27c08d8dad07c633cc82dbaa13eb5'
+  COSA: 'quay.io/coreos-assembler/coreos-assembler@sha256:0192f872e1a0f6ea220c4bb6759add56a546040f063a2d5111e4ce9b1fa0680a'
   UPSTREAM: 'quay.io/okd/scos-content@sha256:5835f6fe42d28f10c2f13c3174b18aa8717a2a4692b2d4380d64a4f0a4ff7f1f'
   TOOLKIT: 'quay.io/okd/scos-content@sha256:10c2f165ad619577e924bf49f579fea9c7ba227b3552c1ad1cba9a826f9ec9a9'
   KERNEL: '6.12.0-295.el10'
@@ -42,7 +40,6 @@ jobs:
       SOURCE: 'quay.io/okd/scos-content@sha256:5835f6fe42d28f10c2f13c3174b18aa8717a2a4692b2d4380d64a4f0a4ff7f1f'
     outputs:
       image: '${{ steps.push.outputs.image }}'
-      kernel: '${{ steps.push.outputs.kernel }}'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -65,7 +62,6 @@ jobs:
       SOURCE: 'quay.io/okd/scos-content@sha256:5835f6fe42d28f10c2f13c3174b18aa8717a2a4692b2d4380d64a4f0a4ff7f1f'
     outputs:
       image: '${{ steps.push.outputs.image }}'
-      kernel: '${{ steps.push.outputs.kernel }}'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -87,6 +83,7 @@ jobs:
     env:
       NODE: '${{ needs.node.outputs.image }}'
       DTK: '${{ needs.toolkit.outputs.image }}'
+      EXPECTED_KERNEL: '6.12.0-295.el10'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -108,7 +105,7 @@ jobs:
       NODE: '${{ needs.node.outputs.image }}'
     timeout-minutes: 360
     container:
-      image: 'quay.io/coreos-assembler/coreos-assembler@sha256:e508aefc97999ce141470feb2fc2e850a547fd5e5ca1adf28409a4d25830f96b'
+      image: 'quay.io/coreos-assembler/coreos-assembler@sha256:0192f872e1a0f6ea220c4bb6759add56a546040f063a2d5111e4ce9b1fa0680a'
       volumes:
       - '/var/tmp:/var/tmp'
       options: '--user 0 --privileged --device /dev/kvm --device /dev/fuse --tmpfs /tmp'
@@ -139,14 +136,13 @@ jobs:
     - id: 'step-6'
       run: 'just kola fetch-oci okd'
     - id: 'step-7'
-      run: 'just kola fetch-oci upstream'
-    - id: 'step-8'
       run: 'just kola fetch-vm'
-    - id: 'step-9'
+    - id: 'step-8'
       run: 'just kola run okd'
+    - id: 'step-9'
+      continue-on-error: true
+      run: 'just kola fetch-oci upstream && just kola run upstream'
     - id: 'step-10'
-      run: 'just kola run upstream || echo ''::warning::Kola tests failed for the upstream comparison image.'''
-    - id: 'step-11'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'kola-results'
@@ -160,7 +156,7 @@ jobs:
       contents: 'read'
       packages: 'write'
     concurrency:
-      group: 'promote-4.22-c10s'
+      group: 'render-release-4.22-c10s'
       cancel-in-progress: false
     needs:
     - 'node'

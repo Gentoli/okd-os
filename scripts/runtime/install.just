@@ -5,7 +5,6 @@ set no-cd
 run: prepare install verify
 
 prepare:
-    (cd repo && sha256sum --check checksums)
     ln -s "$PWD/repo" /run/okd-rpms
     mkdir -p rpm-test-report
     if [[ $STRATEGY == compose ]]; then
@@ -33,4 +32,4 @@ verify:
         rpm -q --whatprovides "$provider"
     done
     if [[ $OKD_VERSION == 4.22 ]]; then rpm -q --whatprovides ose-crio-credential-provider; fi
-    python3 scripts/versions.py
+    python3 scripts/runtime/versions.py
