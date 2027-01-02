@@ -11,15 +11,13 @@ permissions:
   contents: 'read'
   packages: 'read'
 concurrency:
-  group: 'build-4.22-c9s'
+  group: 'build-${{ github.ref_name }}'
   cancel-in-progress: false
 env:
   TARGET: '4.22-c9s'
   OKD_VERSION: '4.22'
   STREAM: 'c9s'
   EL: '9'
-  REPO_VERSION: '9.8'
-  MAIN_SHA: '47c7c4728d02c9f308cd59669d0c5e3e5016f19b'
   STRATEGY: 'compose'
   REGISTRY: 'ghcr.io/gentoli'
   CENTOS: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -27,10 +25,10 @@ env:
   RELEASE_TAG: '4.22.0-okd-scos.10'
   RELEASE_SHA: '389a9fb6dcf1092eeeba6a0c6de2f2d10d7c8a8c'
   KOLA_SHA: 'bf8202686c7e9e9b648ac8fb0d2faec84698d130'
-  VM: 'ghcr.io/gentoli/scos-base@sha256:d13d344b8bee9be3290bd58720c92f32aa2477d64a14e7b93c0c072efff63ece'
-  COSA: 'quay.io/coreos-assembler/coreos-assembler@sha256:e508aefc97999ce141470feb2fc2e850a547fd5e5ca1adf28409a4d25830f96b'
+  VM: 'ghcr.io/gentoli/scos-base@sha256:f71088b0004a5680c6be2e31ab6e756cf3d27c08d8dad07c633cc82dbaa13eb5'
+  COSA: 'quay.io/coreos-assembler/coreos-assembler@sha256:0192f872e1a0f6ea220c4bb6759add56a546040f063a2d5111e4ce9b1fa0680a'
   UPSTREAM: 'quay.io/okd/scos-content@sha256:5835f6fe42d28f10c2f13c3174b18aa8717a2a4692b2d4380d64a4f0a4ff7f1f'
-  BASE: 'ghcr.io/gentoli/scos-base@sha256:10516ec228461f1ced3bbebaba2675089a0c35d2bab8acc4f3263cb4a15b343d'
+  BASE: 'ghcr.io/gentoli/scos-base@sha256:23ae0316be92d2c1a63102a0f57f5c1d11ba7a3cd36254b0f3c6474b7313e5f0'
   OS_SHA: '05f6a8de47aa8572bdb84a0e4e11d00b82fda0f1'
   KERNEL: '5.14.0-775.el9'
 jobs:
@@ -78,12 +76,12 @@ jobs:
     runs-on: 'ubuntu-latest'
     env:
       COMPONENT: 'oc'
-      SOURCE_SHA: '9bc6f3a173b02f0abe1ed99eaca855f45968cd14'
+      SOURCE_SHA: 'bbd36075bbcbe27cca3e66a955a530193f0e9391'
       SPEC: 'oc.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: 'f52f55d6604559b4cbfdc1e32d9a7ad347faaf14'
       RPM_VERSION: '4.22.0'
-      SOURCE_GIT_TAG: 'v4.22.0-9bc6f3a'
+      SOURCE_GIT_TAG: 'v4.22.0-bbd3607'
     timeout-minutes: 240
     container:
       image: 'quay.io/centos/centos@sha256:b33c02027732769fe042ef2c4b9ae7ba3f60bd9c04cc4bc0bae4ab99b25c9da9'
@@ -98,7 +96,7 @@ jobs:
       uses: 'actions/checkout@v7'
       with:
         repository: 'gentoli/okd-os-mirrors'
-        ref: '9bc6f3a173b02f0abe1ed99eaca855f45968cd14'
+        ref: 'bbd36075bbcbe27cca3e66a955a530193f0e9391'
         path: 'source'
         persist-credentials: 'false'
     - id: 'step-3'
@@ -114,6 +112,8 @@ jobs:
         cd source
         make rpm-build RPM_BUILDFLAGS=-bb RPM_VERSION="$RPM_VERSION" \
             SOURCE_GIT_TAG="$SOURCE_GIT_TAG" SOURCE_GIT_COMMIT="$SOURCE_SHA"
+        rpm -qp --qf '%{NAME} %{VERSION}\n' _output/rpms/*/*.rpm |
+            grep -Fx "openshift-clients $RPM_VERSION"
     - id: 'step-6'
       uses: 'actions/upload-artifact@v7'
       with:
@@ -257,7 +257,7 @@ jobs:
     runs-on: 'ubuntu-latest'
     env:
       COMPONENT: 'crio-credential-provider'
-      SOURCE_SHA: 'd14abf1a98e8067ef96bcd5528bc09d8a16f95d0'
+      SOURCE_SHA: '23cff332760ec5bb9d14a60edada6cdacb13809e'
       SPEC: 'crio-credential-provider.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: '83d4961cee137f764e5ef11b7b4301e0496dfa89'
@@ -275,7 +275,7 @@ jobs:
       uses: 'actions/checkout@v7'
       with:
         repository: 'gentoli/okd-os-mirrors'
-        ref: 'd14abf1a98e8067ef96bcd5528bc09d8a16f95d0'
+        ref: '23cff332760ec5bb9d14a60edada6cdacb13809e'
         path: 'source'
         persist-credentials: 'false'
     - id: 'step-3'
@@ -302,7 +302,7 @@ jobs:
     runs-on: 'ubuntu-latest'
     env:
       COMPONENT: 'cri-o'
-      SOURCE_SHA: 'c79cdd5fd2a73c7f3748426d848214be09db8396'
+      SOURCE_SHA: 'd870fa1f47a7c33324cc84b66355d3e58e30a9a6'
       SPEC: 'SPECS/cri-o.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: 'c67b10debe9270164d2cbb0bad0a2a1aae12d019'
@@ -334,7 +334,7 @@ jobs:
     runs-on: 'ubuntu-latest'
     env:
       COMPONENT: 'cri-tools'
-      SOURCE_SHA: 'b779e7fad1952ab54cda2d123db11f42d83efbc8'
+      SOURCE_SHA: '581a76caab7acf4f8359c384b920fcd6766607bc'
       SPEC: 'SPECS/cri-tools.spec'
       GOTOOLCHAIN: 'auto'
       SOURCE_BASE: 'e23c437aa1567888e97e78e9655110ca5b72241e'
@@ -405,6 +405,8 @@ jobs:
     - 'rpm-cri-o'
     - 'rpm-cri-tools'
     - 'rpm-conmon-rs'
+    outputs:
+      artifact_id: '${{ steps.upload-repo.outputs.artifact-id }}'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -423,12 +425,17 @@ jobs:
         pattern: 'rpm-*'
         path: 'packages'
     - id: 'step-3'
-      run: 'sudo apt-get update && sudo apt-get install -y rpm createrepo-c'
+      uses: 'astral-sh/setup-uv@v9.0.0'
+      with:
+        version: '0.14.0'
+        enable-cache: 'false'
     - id: 'step-4'
+      run: 'sudo apt-get update && sudo apt-get install -y rpm createrepo-c'
+    - id: 'step-5'
       env:
         PROVIDERS: 'ecr-credential-provider acr-credential-provider gcr-credential-provider crio-credential-provider'
-      run: 'python3 scripts/repository.py'
-    - id: 'step-5'
+      run: 'uv run scripts/runtime/repository.py'
+    - id: 'upload-repo'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'repo'
@@ -449,29 +456,36 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-2'
+      name: 'Require repository artifact ID'
+      env:
+        ARTIFACT_ID: '${{ needs.repository.outputs.artifact_id }}'
+      run: 'test -n "$ARTIFACT_ID"'
+    - id: 'step-3'
       uses: 'actions/download-artifact@v8'
       with:
-        name: 'repo'
+        artifact-ids: '${{ needs.repository.outputs.artifact_id }}'
         path: 'repo'
-    - id: 'step-3'
+    - id: 'step-4'
       uses: 'extractions/setup-just@v4'
       with:
         just-version: '1.60.0'
-    - id: 'step-4'
-      run: 'just install run'
     - id: 'step-5'
+      run: 'just install run'
+    - id: 'step-6'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'rpm-report'
         path: 'rpm-test-report'
         if-no-files-found: 'error'
         overwrite: 'true'
+      if: '!cancelled()'
   compose:
     runs-on: 'ubuntu-latest'
     permissions:
       contents: 'read'
       packages: 'write'
     needs:
+    - 'repository'
     - 'install'
     outputs:
       image: '${{ steps.push.outputs.image }}'
@@ -482,18 +496,23 @@ jobs:
       with:
         persist-credentials: 'false'
     - id: 'step-1'
+      name: 'Require repository artifact ID'
+      env:
+        ARTIFACT_ID: '${{ needs.repository.outputs.artifact_id }}'
+      run: 'test -n "$ARTIFACT_ID"'
+    - id: 'step-2'
       uses: 'actions/download-artifact@v8'
       with:
-        name: 'repo'
+        artifact-ids: '${{ needs.repository.outputs.artifact_id }}'
         path: 'repo'
-    - id: 'step-2'
+    - id: 'step-3'
       uses: 'actions/checkout@v7'
       with:
         repository: 'gentoli/okd-os-mirrors'
         ref: '05f6a8de47aa8572bdb84a0e4e11d00b82fda0f1'
         path: 'os'
         persist-credentials: 'false'
-    - id: 'step-3'
+    - id: 'step-4'
       uses: 'extractions/setup-just@v4'
       with:
         just-version: '1.60.0'
@@ -501,13 +520,14 @@ jobs:
       env:
         GH_TOKEN: '${{ github.token }}'
       run: 'just image build compose'
-    - id: 'step-5'
+    - id: 'step-6'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'composition'
         path: 'evidence'
         if-no-files-found: 'error'
         overwrite: 'true'
+      if: '!cancelled()'
   node:
     runs-on: 'ubuntu-latest'
     permissions:
@@ -520,7 +540,6 @@ jobs:
       COMPOSED_KERNEL: '${{ needs.compose.outputs.kernel }}'
     outputs:
       image: '${{ steps.push.outputs.image }}'
-      kernel: '${{ steps.push.outputs.kernel }}'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -546,7 +565,6 @@ jobs:
       COMPOSED_KERNEL: '${{ needs.compose.outputs.kernel }}'
     outputs:
       image: '${{ steps.push.outputs.image }}'
-      kernel: '${{ steps.push.outputs.kernel }}'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -565,9 +583,11 @@ jobs:
     needs:
     - 'node'
     - 'toolkit'
+    - 'compose'
     env:
       NODE: '${{ needs.node.outputs.image }}'
       DTK: '${{ needs.toolkit.outputs.image }}'
+      EXPECTED_KERNEL: '5.14.0-775.el9'
     steps:
     - id: 'step-0'
       uses: 'actions/checkout@v7'
@@ -589,7 +609,7 @@ jobs:
       NODE: '${{ needs.node.outputs.image }}'
     timeout-minutes: 360
     container:
-      image: 'quay.io/coreos-assembler/coreos-assembler@sha256:e508aefc97999ce141470feb2fc2e850a547fd5e5ca1adf28409a4d25830f96b'
+      image: 'quay.io/coreos-assembler/coreos-assembler@sha256:0192f872e1a0f6ea220c4bb6759add56a546040f063a2d5111e4ce9b1fa0680a'
       volumes:
       - '/var/tmp:/var/tmp'
       options: '--user 0 --privileged --device /dev/kvm --device /dev/fuse --tmpfs /tmp'
@@ -620,14 +640,13 @@ jobs:
     - id: 'step-6'
       run: 'just kola fetch-oci okd'
     - id: 'step-7'
-      run: 'just kola fetch-oci upstream'
-    - id: 'step-8'
       run: 'just kola fetch-vm'
-    - id: 'step-9'
+    - id: 'step-8'
       run: 'just kola run okd'
+    - id: 'step-9'
+      continue-on-error: true
+      run: 'just kola fetch-oci upstream && just kola run upstream'
     - id: 'step-10'
-      run: 'just kola run upstream || echo ''::warning::Kola tests failed for the upstream comparison image.'''
-    - id: 'step-11'
       uses: 'actions/upload-artifact@v7'
       with:
         name: 'kola-results'
@@ -641,7 +660,7 @@ jobs:
       contents: 'read'
       packages: 'write'
     concurrency:
-      group: 'promote-4.22-c9s'
+      group: 'render-release-4.22-c9s'
       cancel-in-progress: false
     needs:
     - 'node'

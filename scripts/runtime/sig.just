@@ -37,6 +37,7 @@ prepare-source:
     # centpkg-sig (rpkg) requires HEAD to name a local branch.
     git -C "{{ source_dir }}" checkout -q -b "c${EL}s-sig-$COMPONENT" "$SOURCE_SHA"
 
+[working-directory(source_dir)]
 fetch: prepare-source
     centpkg-sig --name "$COMPONENT" --namespace rpms sources
 
