@@ -9,5 +9,9 @@ check:
     }
     node_version=$(query "$NODE" kernel-core)
     toolkit=$(query "$DTK" kernel-devel)
-    [[ -n $node_version && $node_version == "$toolkit" && $node_version == "${KERNEL:-$node_version}" ]] ||
-        { echo "Kernel mismatch: node_version=$node_version toolkit=$toolkit" >&2; exit 1; }
+    expected=${EXPECTED_KERNEL:-}
+    [[ -n $expected && $node_version == "$expected" && $toolkit == "$expected" ]] ||
+        {
+            echo "Kernel mismatch: expected=${expected:-<missing>} node_version=$node_version toolkit=$toolkit" >&2
+            exit 1
+        }

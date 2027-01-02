@@ -15,6 +15,7 @@ setup $kind:
     labels=(
         --label "org.opencontainers.image.version=$OKD_VERSION"
         --label "org.opencontainers.image.revision=$GITHUB_SHA"
+        --label "pw.dos.okd.pair=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
         --label "io.okd.source.release.payload=$PAYLOAD"
         --label "io.okd.source.release.tag=$RELEASE_TAG"
@@ -40,8 +41,7 @@ compose-prepare $kind:
         exit 0
     fi
     mkdir evidence
-    (cd repo && sha256sum --check checksums)
-    cp repo/{expected,checksums,okd.repo} evidence/
+    cp repo/{expected,okd.repo} evidence/
 
 compose-containerfile $kind:
     if [[ $kind != compose ]]; then
@@ -136,11 +136,13 @@ compose-provenance $kind:
         fi
     }
     trap cleanup EXIT
-    podman cp "$container:/usr/share/okd-provenance/." evidence/
-    cmp repo/okd.repo evidence/secret.repo
-    python3 scripts/provenance.py evidence
+    mkdir -p evidence/image
+    podman cp "$container:/usr/share/okd-provenance/." evidence/image/
+    cmp repo/okd.repo evidence/image/secret.repo
+    python3 scripts/runtime/provenance.py repo/expected evidence/image
     kernel=$(podman run --rm --entrypoint rpm "$repository:$tag" -q --qf '%{VERSION}-%{RELEASE}' kernel-core)
     printf 'kernel=%q\ncontainer=%q\n' "$kernel" "$container" >> "$state"
+    echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
     keep_container=true
 
 verify-push $kind:
@@ -152,4 +154,3 @@ verify-push $kind:
     [[ $kernel =~ ^[[:digit:]][[:alnum:].+-]*\.el[0-9]+$ ]]
     podman push --digestfile "{{ digest_file }}" "$repository:$tag"
     echo "image=$repository@$(cat "{{ digest_file }}")" >> "$GITHUB_OUTPUT"
-    echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
