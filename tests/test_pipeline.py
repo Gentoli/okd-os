@@ -468,6 +468,7 @@ echo "COMMIT_OIDS: $(git rev-list --reverse upstream..HEAD | paste -sd' ')"
         commit("PATCH/main", "marker")
         invalid_old = commit("local adjustment", "manifest-el9-shared.yaml")
         env.update(SCENARIO="current", REQUEST=f"{url} main {original} coreos/c9s")
+        self.assertEqual(maintain("migrate", original), "local adjustment")
         phase(self.root / "invalid-current", "verify",
               EXPECTED_OLD=invalid_old, fail=True)
         git("reset", "--hard", original)

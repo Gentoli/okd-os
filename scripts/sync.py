@@ -79,6 +79,15 @@ def output(**values):
             print(f"{key}={value}", file=stream)
 
 
+def current_valid(old):
+    try:
+        validate(old, git("rev-list", "--reverse", f"{BASE}..{old}").split())
+    except (SystemExit, Exception):
+        git("clean", "-fdq")
+        return False
+    return True
+
+
 def prepare(verify):
     # Re-fetch trusted refs into a fresh directory. Never import the agent's
     # working directory, Git configuration, hooks or executable scripts.
@@ -102,10 +111,14 @@ def prepare(verify):
             parent = git("rev-parse", f"{marker}^")
             git("merge-base", "--is-ancestor", parent, BASE)
             if parent == BASE:
+                if current_valid(old):
+                    output(update="false", old=old, head=old, work=WORK, target=TARGET)
+                    return
                 if verify:
-                    validate(old, git("rev-list", "--reverse", f"{BASE}..{old}").split())
-                output(update="false", old=old, head=old, work=WORK, target=TARGET)
-                return
+                    has_proposal = ((RESULT / "fork.bundle").is_file()
+                                    and (RESULT / "commits").is_file())
+                    if not has_proposal:
+                        validate(old, git("rev-list", "--reverse", f"{BASE}..{old}").split())
         else:
             git("merge-base", old, BASE)  # legacy fork must share source history
 
